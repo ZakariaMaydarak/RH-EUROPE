@@ -7,11 +7,13 @@ import { sansAccents } from '../outils.js'
 function Edition({ utilisateur, roles, refs, onFermer, onFait }) {
   const { t, tn, nomRef } = useT()
   const [v, setV] = useState(utilisateur || { email: '', name: '', role: 'gm', sites: [] })
+  const changerRole = (role) => setV({ ...v, role, sites: role === 'gm' ? v.sites.slice(0, 1) : v.sites })
   const [q, setQ] = useState('')
   const [erreur, setErreur] = useState(null)
   const [enCours, setEnCours] = useState(false)
   const filtres = refs.etablissements.filter((e) => sansAccents(`${e.code} ${e.libelle}`).includes(sansAccents(q)))
-  const basculer = (code) => setV({ ...v, sites: v.sites.includes(code) ? v.sites.filter((s) => s !== code) : [...v.sites, code] })
+  const unSeul = v.role === 'gm'   // un directeur d'hôtel n'a qu'un établissement
+  const basculer = (code) => setV({ ...v, sites: unSeul ? [code] : v.sites.includes(code) ? v.sites.filter((s) => s !== code) : [...v.sites, code] })
   const valider = async () => {
     setEnCours(true); setErreur(null)
     try { await api('utilisateurs', { method: 'PUT', body: v }); onFait() }
@@ -31,19 +33,19 @@ function Edition({ utilisateur, roles, refs, onFermer, onFait }) {
           <input id="u-nom" type="text" value={v.name || ''} onChange={(e) => setV({ ...v, name: e.target.value })} />
         </Champ>
         <Champ id="u-role" label={t('Profil')} requis>
-          <select id="u-role" value={v.role} onChange={(e) => setV({ ...v, role: e.target.value })}>
+          <select id="u-role" value={v.role} onChange={(e) => changerRole(e.target.value)}>
             {Object.entries(roles).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         </Champ>
       </div>
-      {v.role === 'gm' && (
+      {(v.role === 'gm' || v.role === 'dop') && (
         <fieldset className="choix">
-          <legend>{tn(v.sites.length, 'Établissements ({n} sélectionné)', 'Établissements ({n} sélectionnés)')}</legend>
+          <legend>{unSeul ? t('Établissement du directeur (un seul)') : tn(v.sites.length, 'Établissements ({n} sélectionné)', 'Établissements ({n} sélectionnés)')}</legend>
           <input type="search" aria-label={t('Filtrer les établissements')} placeholder={t('Filtrer…')} value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="liste-cases">
             {filtres.map((e) => (
               <label key={e.code} className="case">
-                <input type="checkbox" checked={v.sites.includes(e.code)} onChange={() => basculer(e.code)} />
+                <input type={unSeul ? 'radio' : 'checkbox'} name="sites" checked={v.sites.includes(e.code)} onChange={() => basculer(e.code)} />
                 <span className="mono">{e.code}</span> {nomRef(e)}
               </label>
             ))}
@@ -72,13 +74,14 @@ export default function Utilisateurs({ refs, moi, notifier }) {
 
   if (erreur) return <Bandeau ton="danger">{erreur}</Bandeau>
   if (!donnees) return <Chargement />
-  const tons = { admin: 'info', gm: 'succes', aucun: 'neutre' }
+  const tons = { admin: 'info', dop: 'alerte', gm: 'succes', aucun: 'neutre' }
 
   return (
     <>
       <EnTetePage titre={t('Utilisateurs et droits')} sousTitre={t('Profil et établissements de chaque utilisateur de HR EUROPE')}
         actions={<Bouton icone="plus" onClick={() => setEdition('nouveau')}>{t('Ajouter un utilisateur')}</Bouton>} />
       <Bandeau ton="info">
+        {t("Administrateur : tous les établissements. Directeur des opérations (DOP) : tous les établissements qui lui sont rattachés. Directeur d'hôtel (GM) : son établissement et ses collaborateurs.")}{' '}
         {t("À la première connexion : un administrateur du portail devient administrateur ; une adresse d'hôtel (hXXXX@…) devient directeur de l'hôtel HXXXX ; les autres comptes n'ont aucun accès tant qu'un profil ne leur est pas attribué ici.")}
       </Bandeau>
       <section className="carte carte-tableau">

@@ -1,6 +1,6 @@
 """
 Règles métier de HR EUROPE : création, modification, désactivation /
-réactivation, effacement RGPD, désactivation automatique, matricules,
+réactivation, désactivation automatique,
 référentiels, paramètres. Chaque action est tracée dans l'historique
 (qui, quand, quoi).
 
@@ -16,14 +16,13 @@ from zoneinfo import ZoneInfo
 from . import referentiels as R
 from . import store as S
 from .i18n import _
-from .validation import CHAMPS, CHAMPS_SAISIS, LIBELLES, date_iso, generer_matricule, normaliser, verifier
+from .validation import CHAMPS, CHAMPS_SAISIS, LIBELLES, date_iso, normaliser, verifier
 
 FUSEAU = ZoneInfo("Europe/Paris")
 AUTOMATE = {"email": "automatisation", "nom": "Désactivation automatique"}
 
 PARAMETRES_DEFAUT = {
     "domaines_email": ["accor.com"],
-    "matricule": {"modele": "EU{N}", "largeur": 6, "depart": 1, "compteurs": {}},
 }
 
 
@@ -55,7 +54,6 @@ def refs(store):
 def parametres(store):
     p = store.lire(S.FICHIER_PARAMETRES, {})
     res = {**PARAMETRES_DEFAUT, **p}
-    res["matricule"] = {**PARAMETRES_DEFAUT["matricule"], **(p.get("matricule") or {})}
     return res
 
 
@@ -184,29 +182,33 @@ def modifier(store, id_, brut, ident, perimetre, confirmer_doublon=False):
         return nouveau, diff
 
 
-def desactiver(store, id_, ident, perimetre, date_sortie=None, motif=None, commentaire=""):
-    """Sortie du collaborateur. Date passée ou du jour → inactif tout de suite ;
-    date future → date de fin positionnée, désactivation automatique ce jour-là."""
+def desactiver(store, id_, ident, perimetre, date_fin=None, motif=None, commentaire=""):
+    """Sortie du collaborateur : la date de fin de contrat saisie (obligatoire)
+    devient sa date de fin. Date passée ou du jour → inactif tout de suite ;
+    date future → sortie programmée, désactivation automatique le lendemain."""
     with store.verrou:
         tous = collaborateurs(store)
         ancien = _trouver(tous, id_, perimetre)
         if ancien.get("statut") != "actif":
             raise ErreurMetier(_("Ce collaborateur est déjà inactif."))
         idx = R.index(refs(store))
+        erreurs = {}
+        jour = date_iso(date_fin) if date_fin else None
+        if not date_fin:
+            erreurs["date_fin"] = _("Champ obligatoire.")
+        elif jour is None:
+            erreurs["date_fin"] = _("Date invalide.")
+        else:
+            debut = date_iso(ancien.get("date_debut"))
+            if debut and jour < debut:
+                erreurs["date_fin"] = _("La date de fin de contrat doit être postérieure ou égale à la date de début.")
         motif = (motif or "").strip().upper()
         if motif not in idx["motifs_sortie"]:
-            raise ErreurMetier(_("Motif de sortie obligatoire."), erreurs={"motif_sortie": _("Choisissez un motif.")})
-        jour = date_iso(date_sortie) if date_sortie else aujourd_hui()
-        if jour is None:
-            raise ErreurMetier(_("Date de sortie invalide."), erreurs={"date_sortie": _("Date invalide.")})
-        debut = date_iso(ancien.get("date_debut"))
-        if debut and jour < debut:
-            raise ErreurMetier(_("La date de sortie précède la date de début de contrat."),
-                               erreurs={"date_sortie": _("Antérieure au début du contrat.")})
+            erreurs["motif_sortie"] = _("Choisissez un motif.")
+        if erreurs:
+            raise ErreurMetier(_("Désactivation impossible : corrigez les informations indiquées."), 400, erreurs=erreurs)
         nouveau = dict(ancien)
-        fin = date_iso(ancien.get("date_fin"))
-        if fin is None or fin > jour:
-            nouveau["date_fin"] = jour.isoformat()
+        nouveau["date_fin"] = jour.isoformat()
         programme = jour > aujourd_hui()
         nouveau["motif_sortie"] = motif
         nouveau["commentaire_sortie"] = (commentaire or "").strip()[:300]
@@ -256,33 +258,6 @@ def reactiver(store, id_, ident, perimetre, brut=None):
         return nouveau
 
 
-def supprimer(store, id_, ident):
-    """Effacement définitif (RGPD, administrateur) : la fiche est supprimée et
-    l'historique du collaborateur anonymisé ; la trace de l'effacement reste."""
-    with store.verrou:
-        tous = collaborateurs(store)
-        c = _trouver(tous, id_, None)
-        geres = [x for x in tous if x.get("manager_id") == id_ and x.get("statut") == "actif"]
-        if geres:
-            raise ErreurMetier(_("Impossible : ce collaborateur est le manager de {n} collaborateur(s) actif(s). "
-                                 "Changez d'abord leur manager.", n=len(geres)))
-        tous.remove(c)
-        for x in tous:
-            if x.get("manager_id") == id_:
-                x["manager_id"] = ""
-        store.ecrire(S.FICHIER_COLLABORATEURS, tous)
-        historique = store.historique()
-        for e in historique:
-            if e.get("collaborateur_id") == id_:
-                e["nom_complet"] = "[données effacées]"
-                e["matricule"] = "[effacé]"
-                e.pop("changements", None)
-        store.reecrire_historique(historique)
-        journaliser(store, ident, "effacement", {"id": id_, "matricule": "[effacé]", "prenom": "",
-                                                 "nom": "[données effacées]", "etablissement": c.get("etablissement")},
-                    detail="Effacement définitif des données (RGPD)")
-
-
 def desactivation_automatique(store, jour=None):
     """Désactive les collaborateurs actifs dont la date de fin est dépassée."""
     jour = jour or aujourd_hui()
@@ -308,25 +283,6 @@ def desactivation_automatique(store, jour=None):
         passages = [{"le": maintenant(), "jour": jour.isoformat(), "desactives": len(traites)}] + (etat.get("passages") or [])
         store.ecrire(S.FICHIER_AUTOMATISATION, {"dernier_passage": passages[0], "passages": passages[:30]})
     return [apres for _, apres in traites]
-
-
-def generer(store, ident, etablissement):
-    with store.verrou:
-        p = parametres(store)
-        idx = R.index(refs(store))
-        etab = idx["etablissements"].get((etablissement or "").upper()) or {}
-        modele = (p["matricule"].get("modele") or "").upper()
-        if ("{PAYS}" in modele or "{ETAB}" in modele) and not etab:
-            raise ErreurMetier(_("Choisissez d'abord l'établissement : il entre dans la composition du matricule."))
-        utilises = [x.get("matricule") for x in collaborateurs(store)]
-        matricule, prefixe, n = generer_matricule(p, utilises, pays=etab.get("pays", ""),
-                                                  etablissement=etab.get("code", ""), annee=aujourd_hui().year)
-        brut = store.lire(S.FICHIER_PARAMETRES, {})
-        regle = {**PARAMETRES_DEFAUT["matricule"], **(brut.get("matricule") or {})}
-        regle["compteurs"] = {**(regle.get("compteurs") or {}), prefixe: n}   # numéro réservé
-        brut["matricule"] = regle
-        store.ecrire(S.FICHIER_PARAMETRES, brut)
-        return matricule
 
 
 # --------------------------------------------------------------------------- #
@@ -370,31 +326,12 @@ def enregistrer_parametres(store, brut, ident):
             domaines.append(d)
     if not domaines and "domaines_email" not in erreurs:
         erreurs["domaines_email"] = _("Au moins un domaine autorisé est requis.")
-    m = brut.get("matricule") or {}
-    modele = str(m.get("modele") or "").strip().upper()
-    if not modele or "{N}" not in modele or not re.match(r"^([A-Z0-9_-]|\{PAYS\}|\{ETAB\}|\{AAAA\}|\{AA\}|\{N\})+$", modele) \
-            or modele.count("{N}") != 1:
-        erreurs["modele"] = _("Modèle invalide : lettres, chiffres, - et _ et les repères {PAYS}, {ETAB}, {AAAA}, {AA}, avec un seul {N}.")
-    try:
-        largeur = int(m.get("largeur"))
-        assert 3 <= largeur <= 12
-    except (TypeError, ValueError, AssertionError):
-        erreurs["largeur"] = _("Nombre de chiffres entre 3 et 12.")
-        largeur = 6
-    try:
-        depart = int(m.get("depart") or 1)
-        assert depart >= 1
-    except (TypeError, ValueError, AssertionError):
-        erreurs["depart"] = _("Numéro de départ : entier positif.")
-        depart = 1
     if erreurs:
         raise ErreurMetier(_("Paramètres non enregistrés."), 400, erreurs=erreurs)
     with store.verrou:
         actuel = store.lire(S.FICHIER_PARAMETRES, {})
-        regle = {**PARAMETRES_DEFAUT["matricule"], **(actuel.get("matricule") or {})}
-        regle.update(modele=modele, largeur=largeur, depart=depart)
-        nouveau = {**actuel, "domaines_email": domaines, "matricule": regle}
+        nouveau = {**actuel, "domaines_email": domaines}
+        nouveau.pop("matricule", None)   # ancienne règle de génération (retirée en v1.2.0)
         store.ecrire(S.FICHIER_PARAMETRES, nouveau)
-        journaliser(store, ident, "parametres",
-                    detail=f"Domaines : {', '.join(domaines)} ; matricule : {modele} ({largeur} chiffres, départ {depart})")
+        journaliser(store, ident, "parametres", detail=f"Domaines : {', '.join(domaines)}")
     return parametres(store)

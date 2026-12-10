@@ -236,33 +236,3 @@ def _boucle_hierarchique(mon_id, manager_id, collaborateurs):
         vus.add(courant)
         courant = (par_id.get(courant) or {}).get("manager_id")
     return False
-
-
-# --------------------------------------------------------------------------- #
-# Génération de matricule
-# --------------------------------------------------------------------------- #
-def appliquer_modele(modele, *, pays="", etablissement="", annee=None):
-    """Remplace {PAYS}, {ETAB}, {AAAA}, {AA} ; {N} est laissé pour la séquence."""
-    annee = annee or date.today().year
-    return (modele.replace("{PAYS}", pays or "").replace("{ETAB}", etablissement or "")
-            .replace("{AAAA}", f"{annee:04d}").replace("{AA}", f"{annee % 100:02d}")).upper()
-
-
-def generer_matricule(parametres, utilises, *, pays="", etablissement="", annee=None):
-    """Renvoie (matricule, prefixe, prochain_numero). Le compteur est propre à
-    chaque préfixe résolu (ex. EUFR, EUDE…)."""
-    regle = parametres.get("matricule") or {}
-    modele = (regle.get("modele") or "EU{N}").upper()
-    if "{N}" not in modele:
-        modele += "{N}"
-    largeur = max(3, min(int(regle.get("largeur") or 6), 12))
-    gabarit = appliquer_modele(modele, pays=pays, etablissement=etablissement, annee=annee)
-    prefixe = gabarit.replace("{N}", "")
-    compteurs = regle.get("compteurs") or {}
-    n = max(int(compteurs.get(prefixe) or 0) + 1, int(regle.get("depart") or 1))
-    utilises = {u.upper() for u in utilises if u}
-    while True:
-        candidat = gabarit.replace("{N}", str(n).zfill(largeur))
-        if candidat not in utilises:
-            return candidat, prefixe, n
-        n += 1

@@ -154,7 +154,9 @@ export default function App() {
               <span className="avatar" aria-hidden="true">{(moi.nom || moi.email).slice(0, 1).toUpperCase()}</span>
               <span className="utilisateur-texte">
                 <strong>{moi.nom}</strong>
-                <span>{admin ? t('Administrateur · Europe') : outils.tn(nbEtab, "Directeur d'hôtel · {n} établissement", "Directeur d'hôtel · {n} établissements")}</span>
+                <span>{admin ? t('Administrateur · Europe')
+                  : moi.role === 'dop' ? outils.tn(nbEtab, 'Directeur des opérations · {n} établissement', 'Directeur des opérations · {n} établissements')
+                    : t("Directeur d'hôtel · {etablissement}", { etablissement: moi.sites[0] || '—' })}</span>
               </span>
             </div>
           </div>
@@ -171,8 +173,7 @@ export default function App() {
                 </li>
               ))}
           </ul>
-          <a className="nav-ajout" href="#/collaborateurs/nouveau"><Icone nom="plus" />{t('Ajouter un collaborateur')}</a>
-        </nav>
+          </nav>
         {menuOuvert && <div className="voile" onClick={() => setMenuOuvert(false)} />}
         <main id="contenu" className="contenu" tabIndex={-1}>{page}</main>
         {notification && (

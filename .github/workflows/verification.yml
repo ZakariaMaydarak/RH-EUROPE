@@ -25,6 +25,9 @@ jobs:
           pip install Flask==3.0.3 openpyxl==3.1.5 tzdata
           python serveur/RHEUROPE/tests/test_rheurope.py
 
+      - name: Traductions du front completes
+        run: python outils/verifier-traductions.py
+
       - uses: actions/setup-node@v4
         with:
           node-version: '20'

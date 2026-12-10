@@ -9,7 +9,8 @@ gère la connexion (Microsoft Entra ID / Easy Auth) et l'accès à l'app (App Ro
 Rôles internes (console Administration du portail ou page Utilisateurs de l'app) :
   - admin : tous les établissements européens, référentiels, paramètres,
             utilisateurs, exports, qualité, historique complet ;
-  - gm    : directeur d'hôtel, limité à ses établissements (champ « sites ») ;
+  - dop   : directeur des opérations, tous les établissements qui lui sont rattachés ;
+  - gm    : directeur d'hôtel, limité à SON établissement (un seul, champ « sites ») ;
   - aucun : pas d'accès aux données.
 Règle à la 1re connexion : App.Admin du portail → admin ; adresse hXXXX@… → gm
 de l'hôtel HXXXX ; sinon aucun (données personnelles : rien d'ouvert par défaut).
@@ -44,20 +45,21 @@ APP_METADATA = {
     "description": "Application web de gestion des collaborateurs des hôtels Adagio en Europe",
     "icon": "RH",
     "category": "Outils Adagio",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "required_role": "App.RHEUROPE",
     "role_schema": {
         "label": "Rôles HR EUROPE",
         "roles": [
             {"value": "admin", "label": "Administrateur (tous les établissements)"},
-            {"value": "gm", "label": "Directeur d'hôtel (ses établissements)"},
+            {"value": "dop", "label": "Directeur des opérations (ses établissements)"},
+            {"value": "gm", "label": "Directeur d'hôtel (son établissement)"},
             {"value": "aucun", "label": "Aucun accès"},
         ],
         "default_role": "aucun",
         "scope": {
             "field": "sites",
             "label": "Établissements",
-            "roles": ["gm"],
+            "roles": ["dop", "gm"],
             "uppercase": True,
             "picker": {
                 "options_endpoint": f"/{SLUG}/api/etablissements/options",
@@ -105,6 +107,11 @@ def _identite():
     return {"email": email, "nom": user.get("display_name") or entree.get("name") or email,
             "role": role if role in ROLES else "aucun",
             "sites": [str(s).upper() for s in entree.get("sites") or []]}
+
+
+# Profils ayant accès aux données (périmètre : tout pour admin, leurs sites sinon).
+PROFILS = ("admin", "dop", "gm")
+PROFILS_TERRAIN = ("dop", "gm")
 
 
 def _exiger(*roles):
@@ -197,7 +204,7 @@ def api_etablissements_options():
 
 @bp.route("/api/referentiels")
 def api_referentiels():
-    _exiger("admin", "gm")
+    _exiger(*PROFILS)
     return jsonify({"types": R.TYPES, "referentiels": SV.refs(store)})
 
 
@@ -278,7 +285,7 @@ def _lire_tableau(nom, contenu):
 # --------------------------------------------------------------------------- #
 @bp.route("/api/tableau-de-bord")
 def api_tableau_de_bord():
-    ident = _exiger("admin", "gm")
+    ident = _exiger(*PROFILS)
     perimetre = _perimetre(ident)
     collabs = [c for c in SV.collaborateurs(store) if SV.dans_perimetre(c, perimetre)]
     etab = (request.args.get("etablissement") or "").upper()
@@ -297,7 +304,7 @@ CHAMPS_LISTE = ("id", "matricule", "nom", "prenom", "sexe", "email", "date_naiss
 
 @bp.route("/api/collaborateurs")
 def api_collaborateurs():
-    ident = _exiger("admin", "gm")
+    ident = _exiger(*PROFILS)
     perimetre = _perimetre(ident)
     tous = SV.collaborateurs(store)
     par_id = {c["id"]: c for c in tous}
@@ -320,7 +327,7 @@ def _resume_manager(m):
 
 @bp.route("/api/collaborateurs/<id_>")
 def api_collaborateur(id_):
-    ident = _exiger("admin", "gm")
+    ident = _exiger(*PROFILS)
     tous = SV.collaborateurs(store)
     c = next((x for x in tous if x["id"] == id_), None)
     if c is None or not SV.dans_perimetre(c, _perimetre(ident)):
@@ -334,7 +341,7 @@ def api_collaborateur(id_):
 
 @bp.route("/api/collaborateurs/verifier", methods=["POST"])
 def api_verifier():
-    ident = _exiger("admin", "gm")
+    ident = _exiger(*PROFILS)
     corps = _corps()
     erreurs, alertes = SV.verifier_fiche(store, corps.get("collaborateur"), _perimetre(ident), corps.get("id"))
     return jsonify({"erreurs": erreurs, "alertes": alertes})
@@ -342,7 +349,7 @@ def api_verifier():
 
 @bp.route("/api/collaborateurs", methods=["POST"])
 def api_creer():
-    ident = _exiger("admin", "gm")
+    ident = _exiger(*PROFILS)
     corps = _corps()
     fiche = SV.creer(store, corps.get("collaborateur"), ident, _perimetre(ident),
                      bool(corps.get("confirmer_doublon")))
@@ -351,7 +358,7 @@ def api_creer():
 
 @bp.route("/api/collaborateurs/<id_>", methods=["PUT"])
 def api_modifier(id_):
-    ident = _exiger("admin", "gm")
+    ident = _exiger(*PROFILS)
     corps = _corps()
     fiche, diff = SV.modifier(store, id_, corps.get("collaborateur"), ident, _perimetre(ident),
                               bool(corps.get("confirmer_doublon")))
@@ -360,33 +367,26 @@ def api_modifier(id_):
 
 @bp.route("/api/collaborateurs/<id_>/desactiver", methods=["POST"])
 def api_desactiver(id_):
-    ident = _exiger("admin", "gm")
+    ident = _exiger(*PROFILS)
     corps = _corps()
-    fiche, programme = SV.desactiver(store, id_, ident, _perimetre(ident), corps.get("date_sortie"),
+    fiche, programme = SV.desactiver(store, id_, ident, _perimetre(ident), corps.get("date_fin"),
                                      corps.get("motif_sortie"), corps.get("commentaire") or "")
     return jsonify({"ok": True, "collaborateur": fiche, "programme": programme})
 
 
 @bp.route("/api/collaborateurs/<id_>/reactiver", methods=["POST"])
 def api_reactiver(id_):
-    ident = _exiger("admin", "gm")
+    ident = _exiger(*PROFILS)
     return jsonify({"ok": True, "collaborateur": SV.reactiver(store, id_, ident, _perimetre(ident), _corps())})
 
 
-@bp.route("/api/collaborateurs/<id_>", methods=["DELETE"])
-def api_supprimer(id_):
-    ident = _exiger("admin")
-    if _corps().get("confirmation") != "EFFACER":
-        abort(400, description=_("Confirmation manquante : saisir EFFACER."))
-    SV.supprimer(store, id_, ident)
-    return jsonify({"ok": True})
 
 
 @bp.route("/api/managers")
 def api_managers():
     """Recherche d'un manager parmi les collaborateurs ACTIFS de toute l'Europe
     (informations minimales : identité, poste, établissement)."""
-    _exiger("admin", "gm")
+    _exiger(*PROFILS)
     from .validation import sans_accents
     q = sans_accents(request.args.get("q") or "").lower().strip()
     exclure = request.args.get("exclure") or ""
@@ -406,10 +406,6 @@ def api_managers():
     return jsonify(res[:25])
 
 
-@bp.route("/api/matricule/generer", methods=["POST"])
-def api_generer_matricule():
-    ident = _exiger("admin", "gm")
-    return jsonify({"matricule": SV.generer(store, ident, _corps().get("etablissement"))})
 
 
 # --------------------------------------------------------------------------- #
@@ -425,7 +421,7 @@ ACTIONS = {
 
 @bp.route("/api/historique")
 def api_historique():
-    ident = _exiger("admin", "gm")
+    ident = _exiger(*PROFILS)
     perimetre = _perimetre(ident)
     action = request.args.get("action") or ""
     q = (request.args.get("q") or "").lower().strip()
@@ -513,16 +509,18 @@ def api_utilisateur_enregistrer():
     inconnus = [s for s in sites if s not in connus]
     if inconnus:
         abort(400, description=_("Établissements inconnus : {codes}", codes=", ".join(inconnus)))
-    if role == "gm" and not sites:
-        abort(400, description=_("Un directeur d'hôtel doit avoir au moins un établissement."))
+    if role == "gm" and len(sites) != 1:
+        abort(400, description=_("Un directeur d'hôtel doit avoir exactement un établissement."))
+    if role == "dop" and not sites:
+        abort(400, description=_("Un directeur des opérations doit avoir au moins un établissement."))
     if email == ident["email"] and role != "admin":
         abort(400, description=_("Vous ne pouvez pas retirer votre propre rôle d'administrateur."))
-    champs = {"role": role, "sites": sites if role == "gm" else [], "source": "manual"}
+    champs = {"role": role, "sites": sites if role in PROFILS_TERRAIN else [], "source": "manual"}
     if corps.get("name"):
         champs["name"] = str(corps["name"]).strip()[:120]
     entree = role_store.upsert_user(SLUG, email, champs)
     SV.journaliser(store, ident, "utilisateur",
-                   detail=f"{email} : {ROLES[role]}" + (f" ({', '.join(sites)})" if role == "gm" else ""))
+                   detail=f"{email} : {ROLES[role]}" + (f" ({', '.join(sites)})" if role in PROFILS_TERRAIN else ""))
     return jsonify({"ok": True, "utilisateur": entree})
 
 

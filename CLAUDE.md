@@ -29,18 +29,22 @@ App Service, connexion Microsoft Entra ID par Easy Auth). Lire aussi `README.md`
     lisent par `os.environ`.
 - Interface en **français**, couleurs de la charte Adagio (magenta `#FF0050`).
 
-## HR EUROPE — fonctionnement (v1.0.0, nov. 2026)
+## HR EUROPE — fonctionnement (v1.2.0, déc. 2026)
 
 Référentiel unique des collaborateurs des hôtels Adagio en Europe (Employee Master Data).
 
 - **Rôles internes** (`role_schema`, champ de périmètre `sites`) : `admin` (Europe entière,
-  référentiels, paramètres, utilisateurs, exports, qualité), `gm` (ses établissements),
-  `aucun`. 1re connexion (`routes.regle_defaut`) : App.Admin → admin ; `hXXXX@…` → gm sur
+  référentiels, paramètres, utilisateurs, exports, qualité), `dop` (directeur des
+  opérations : tous les établissements qui lui sont rattachés, un ou plusieurs), `gm`
+  (directeur d'hôtel : SON établissement, exactement un, contrôlé à l'enregistrement),
+  `aucun`. DOP et GM ont les mêmes actions sur leur périmètre (fiches, sorties,
+  réactivations, historique) ; exports et administration restent à l'admin
+  (`routes.PROFILS`, `PROFILS_TERRAIN`). 1re connexion (`routes.regle_defaut`) : App.Admin → admin ; `hXXXX@…` → gm sur
   HXXXX ; sinon aucun. Gérés aussi dans l'app (page Utilisateurs, via `shared.role_store`).
   Dev local : `RHEUROPE_DEV_ROLE` / `RHEUROPE_DEV_SITES` simulent un profil.
 - **Modules** (`serveur/RHEUROPE/`) : `store.py` (JSON atomiques + historique JSON Lines),
   `referentiels.py` (listes par défaut, contrôle des listes), `validation.py` (contrôles
-  bloquants + alertes, génération de matricule), `service.py` (règles métier, historique),
+  bloquants + alertes), `service.py` (règles métier, historique),
   `indicateurs.py` (tableau de bord, qualité), `export.py` (Excel / CSV standardisés),
   `routes.py` (API, droits, planificateur). `validation`, `service`, `indicateurs`,
   `export` ne dépendent ni de Flask ni du portail.
@@ -54,14 +58,16 @@ Référentiel unique des collaborateurs des hôtels Adagio en Europe (Employee M
   dates (âge 14-80 ans au début, fin ≥ début, naissance non future), manager actif sans
   boucle. **Doublon potentiel** (nom + prénom + date de naissance, sans accents) : 409 tant
   que `confirmer_doublon` n'est pas envoyé.
-- **Statut** : désactivation manuelle (date de sortie + motif ; date future = sortie
-  programmée, date de fin positionnée), réactivation (nouvelle date de fin ≥ aujourd'hui
+- **Statut** : désactivation manuelle par une fenêtre qui exige la **date de fin de
+  contrat** (+ motif) : elle remplace la date de fin de la fiche ; date future = sortie
+  programmée, réactivation (nouvelle date de fin ≥ aujourd'hui
   ou aucune), désactivation automatique quotidienne (APScheduler, 01:05 Europe/Paris,
   `RHEUROPE_AUTOMATISATION_HEURE/MINUTE`, `RHEUROPE_AUTOMATISATION=0` pour couper,
-  rattrapage 45 s après le démarrage) quand date de fin < aujourd'hui. Effacement RGPD
-  (admin, saisie « EFFACER ») : fiche supprimée, historique anonymisé.
-- **Matricule** : modèle configurable (`{PAYS}`, `{ETAB}`, `{AAAA}`, `{AA}`, `{N}`),
-  compteur par préfixe réservé à chaque génération, matricules existants sautés.
+  rattrapage 45 s après le démarrage) quand date de fin < aujourd'hui. **Pas d'effacement définitif** dans l'application
+  (retiré en v1.2.0 : la désactivation conserve l'historique).
+- **Matricule** : saisi (premier champ de la fiche), unique en Europe ; plus de génération
+  automatique (retirée en v1.2.0). Fiche de création : établissement prérempli avec celui
+  du GM connecté (ou l'unique site du profil), modifiable dans son périmètre.
 - **Exports** (admin) : `GET /api/export?format=xlsx|csv&pays=&etablissement=&service=&type_contrat=&statut=`
   (listes séparées par des virgules), 27 colonnes fixes (`export.COLONNES`), tracés.
 - Tests : `python serveur/RHEUROPE/tests/test_rheurope.py` (portail simulé, aussi en CI).
@@ -86,8 +92,8 @@ Référentiel unique des collaborateurs des hôtels Adagio en Europe (Employee M
 - **Restent en français** (données de référence pour les systèmes internes) : historique
   enregistré (valeurs avant / après), exports Excel / CSV, noms d'établissements.
 - Ajout d'un texte : l'écrire en français dans `t('…')` / `_("…")` puis ajouter sa ligne dans
-  `traductions.js` / `i18n.CATALOGUE`. Contrôle des clés manquantes du front : extraire les
-  `t('…')` / `tn(…)` de `front/src` et comparer aux clés de `traductions.js`.
+  `traductions.js` / `i18n.CATALOGUE`. Contrôle du front : `python outils/verifier-traductions.py`
+  (textes sans traduction et traductions inutilisées ; code 1 s'il en manque).
 
 ## Ce qu'on ne fait JAMAIS depuis ce dépôt
 

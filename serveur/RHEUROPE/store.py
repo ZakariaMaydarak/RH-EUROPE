@@ -95,13 +95,3 @@ class Store:
         except FileNotFoundError:
             pass
         return entrees
-
-    def reecrire_historique(self, entrees):
-        """Réservé à l'effacement RGPD d'un collaborateur (anonymisation)."""
-        with self.verrou:
-            chemin = self.chemin(FICHIER_HISTORIQUE)
-            tmp = f"{chemin}.{uuid.uuid4().hex[:8]}.tmp"
-            with io.open(tmp, "w", encoding="utf-8") as fh:
-                for e in entrees:
-                    fh.write(json.dumps(e, ensure_ascii=False) + "\n")
-            os.replace(tmp, chemin)

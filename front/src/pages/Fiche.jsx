@@ -8,7 +8,7 @@ const VIDE = {
   nom: '', prenom: '', matricule: '', sexe: '', email: '', date_naissance: '', date_debut: '', date_fin: '',
   type_contrat: '', service: '', etablissement: '', poste: '', manager_id: '',
 }
-const ORDRE = ['nom', 'prenom', 'sexe', 'date_naissance', 'matricule', 'email', 'etablissement', 'service', 'poste',
+const ORDRE = ['matricule', 'nom', 'prenom', 'sexe', 'date_naissance', 'email', 'etablissement', 'service', 'poste',
   'manager_id', 'type_contrat', 'date_debut', 'date_fin']
 const LIBELLES = {
   nom: 'Nom', prenom: 'Prénom', sexe: 'Sexe', date_naissance: 'Date de naissance', matricule: 'Matricule',
@@ -122,7 +122,8 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
 
   const charger = useCallback(() => {
     if (nouveau) {
-      const f = { ...VIDE, etablissement: etabsAutorises.length === 1 ? etabsAutorises[0].code : '' }
+      const parDefaut = moi.role === 'gm' ? moi.sites[0] : etabsAutorises.length === 1 ? etabsAutorises[0].code : ''
+      const f = { ...VIDE, etablissement: etabsAutorises.some((e) => e.code === parDefaut) ? parDefaut : '' }
       setForm(f); setOriginal(f); setDetails(null); setManager(null)
       return
     }
@@ -201,15 +202,6 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
     } finally { setEnCours(false) }
   }
 
-  const genererMatricule = async () => {
-    try {
-      const r = await api('matricule/generer', { method: 'POST', body: { etablissement: form.etablissement } })
-      changer('matricule', r.matricule)
-      setTouches((x) => ({ ...x, matricule: true }))
-      notifier(t('Matricule {m} généré.', { m: r.matricule }))
-    } catch (e) { notifier(e.message, 'alerte') }
-  }
-
   const annuler = () => {
     if (modifie && !window.confirm(t('Abandonner les modifications non enregistrées ?'))) return
     if (nouveau) naviguer('/collaborateurs')
@@ -280,6 +272,11 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
           <section className="carte">
             <h2 className="carte-titre"><Icone nom="utilisateurs" />{t('Identité')}</h2>
             <div className="grille-champs">
+              <Champ id="matricule" label={t('Matricule')} requis erreur={erreurDe('matricule')} large
+                aide={t('Unique en Europe : vérifié sur tous les établissements.')}>
+                <input type="text" {...lecture('matricule')} className="mono champ-matricule" autoComplete="off" maxLength={20}
+                  onChange={(e) => changer('matricule', e.target.value.toUpperCase())} />
+              </Champ>
               <Champ id="nom" label={t('Nom')} requis erreur={erreurDe('nom')} aide={t('Enregistré en majuscules.')}>
                 <input type="text" {...lecture('nom')} autoComplete="off" maxLength={80} onChange={(e) => changer('nom', e.target.value)} />
               </Champ>
@@ -291,16 +288,6 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
               </Champ>
               <Champ id="date_naissance" label={t('Date de naissance')} requis erreur={erreurDe('date_naissance')}>
                 <input type="date" {...lecture('date_naissance')} max={moi.aujourd_hui} onChange={(e) => changer('date_naissance', e.target.value)} />
-              </Champ>
-              <Champ id="matricule" label={t('Matricule')} requis erreur={erreurDe('matricule')}
-                aide={t('Unique en Europe. Sans matricule existant, générez-en un.')}>
-                <div className="champ-avec-bouton">
-                  <input type="text" {...lecture('matricule')} className="mono" autoComplete="off" maxLength={20}
-                    onChange={(e) => changer('matricule', e.target.value.toUpperCase())} />
-                  <Bouton variante="secondaire" icone="generer" onClick={genererMatricule}
-                    disabled={!!form.matricule && !controle.erreurs.matricule}
-                    title={form.matricule ? t('Videz le champ pour générer un nouveau matricule') : undefined}>{t('Générer un matricule')}</Bouton>
-                </div>
               </Champ>
               <Champ id="email" label={t('Adresse e-mail Accor')} requis erreur={erreurDe('email')}
                 aide={t('Adresse nominative du collaborateur (ex. prenom.nom@accor.com), unique en Europe.')}>
@@ -396,13 +383,6 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
                 })}
               </ol>
             </section>
-            {admin && (
-              <section className="carte zone-danger">
-                <h2 className="carte-titre">{t('Effacement RGPD')}</h2>
-                <p className="discret">{t("À réserver aux demandes d'effacement ou à l'expiration des durées de conservation. Privilégiez la désactivation, qui conserve l'historique.")}</p>
-                <Bouton variante="danger" icone="corbeille" onClick={() => setModale('effacer')}>{t('Effacer définitivement')}</Bouton>
-              </section>
-            )}
           </aside>
         )}
       </div>
@@ -423,20 +403,21 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
         onFait={(r) => { setModale(null); notifier(r.programme ? t('Sortie programmée le {date}.', { date: date(r.collaborateur.date_fin) }) : t('Collaborateur désactivé.')); charger() }} />}
       {modale === 'reactiver' && <ModaleReactivation c={c} refs={refs} moi={moi} onFermer={() => setModale(null)}
         onFait={() => { setModale(null); notifier(t('Collaborateur réactivé.')); charger() }} />}
-      {modale === 'effacer' && <ModaleEffacement c={c} onFermer={() => setModale(null)}
-        onFait={() => { setModale(null); notifier(t('Données du collaborateur effacées.')); naviguer('/collaborateurs') }} />}
     </>
   )
 }
 
 function ModaleSortie({ c, refs, moi, onFermer, onFait }) {
   const { t } = useT()
-  const [v, setV] = useState({ date_sortie: moi.aujourd_hui, motif_sortie: '', commentaire: '' })
+  const [v, setV] = useState({ date_fin: c.date_fin || '', motif_sortie: '', commentaire: '' })
   const [erreurs, setErreurs] = useState({})
   const [enCours, setEnCours] = useState(false)
-  const futur = v.date_sortie > moi.aujourd_hui
+  const futur = !!v.date_fin && v.date_fin > moi.aujourd_hui
   const valider = async () => {
-    if (!v.motif_sortie) { setErreurs({ motif_sortie: t('Choisissez un motif de sortie.') }); return }
+    const manquants = {}
+    if (!v.date_fin) manquants.date_fin = t('Indiquez la date de fin de contrat.')
+    if (!v.motif_sortie) manquants.motif_sortie = t('Choisissez un motif de sortie.')
+    if (Object.keys(manquants).length) { setErreurs(manquants); return }
     setEnCours(true)
     try { onFait(await api(`collaborateurs/${c.id}/desactiver`, { method: 'POST', body: v })) }
     catch (e) { setErreurs(e.corps?.erreurs || { general: e.message }) }
@@ -449,9 +430,11 @@ function ModaleSortie({ c, refs, moi, onFermer, onFait }) {
     </>}>
       <p className="discret">{t('La fiche est conservée avec son historique. Le collaborateur pourra être réactivé.')}</p>
       {erreurs.general && <Bandeau ton="danger">{erreurs.general}</Bandeau>}
-      <Champ id="date_sortie" label={t("Dernier jour dans l'établissement")} requis erreur={erreurs.date_sortie}
-        aide={futur ? t("Date future : le collaborateur reste actif jusqu'à cette date, puis est désactivé automatiquement.") : undefined}>
-        <input id="date_sortie" type="date" value={v.date_sortie} min={c.date_debut} onChange={(e) => setV({ ...v, date_sortie: e.target.value })} />
+      <Champ id="d-date-fin" label={t('Date de fin de contrat')} requis erreur={erreurs.date_fin}
+        aide={futur ? t("Date future : le collaborateur reste actif jusqu'à cette date, puis est désactivé automatiquement.")
+          : t("Dernier jour travaillé dans l'établissement.")}>
+        <input id="d-date-fin" type="date" value={v.date_fin} min={c.date_debut} required aria-required="true"
+          onChange={(e) => setV({ ...v, date_fin: e.target.value })} />
       </Champ>
       <Champ id="motif_sortie" label={t('Motif de sortie')} requis erreur={erreurs.motif_sortie}>
         <Liste id="motif_sortie" valeur={v.motif_sortie} elements={refs.motifs_sortie} erreur={erreurs.motif_sortie}
@@ -500,29 +483,3 @@ function ModaleReactivation({ c, refs, moi, onFermer, onFait }) {
   )
 }
 
-function ModaleEffacement({ c, onFermer, onFait }) {
-  const { t } = useT()
-  const [saisie, setSaisie] = useState('')
-  const [erreur, setErreur] = useState(null)
-  const [enCours, setEnCours] = useState(false)
-  const valider = async () => {
-    setEnCours(true)
-    try { await api(`collaborateurs/${c.id}`, { method: 'DELETE', body: { confirmation: saisie } }); onFait() }
-    catch (e) { setErreur(e.message) }
-    finally { setEnCours(false) }
-  }
-  return (
-    <Modale titre={t('Effacer définitivement')} onFermer={onFermer} actions={<>
-      <Bouton variante="secondaire" onClick={onFermer}>{t('Annuler')}</Bouton>
-      <Bouton variante="danger" icone="corbeille" chargement={enCours} disabled={saisie !== 'EFFACER'} onClick={valider}>{t('Effacer')}</Bouton>
-    </>}>
-      <Bandeau ton="danger" titre={t('Action irréversible')}>
-        {t("La fiche de {nom} ({matricule}) sera supprimée et son historique anonymisé. Seule la trace de l'effacement sera conservée.", { nom: nomComplet(c), matricule: c.matricule })}
-      </Bandeau>
-      {erreur && <Bandeau ton="danger">{erreur}</Bandeau>}
-      <Champ id="confirmation" label={t('Pour confirmer, saisissez EFFACER')}>
-        <input id="confirmation" type="text" value={saisie} autoComplete="off" onChange={(e) => setSaisie(e.target.value)} />
-      </Champ>
-    </Modale>
-  )
-}

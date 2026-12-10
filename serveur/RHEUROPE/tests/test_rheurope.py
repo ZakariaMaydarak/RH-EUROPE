@@ -190,26 +190,6 @@ class TestCycleDeVie(Base):
         self.assertEqual([d["champ"] for d in diff], ["service"])
         self.assertEqual(diff[0]["apres"], "Hébergement")
 
-    def test_effacement_rgpd(self):
-        c = SV.creer(self.store, fiche(), self.admin, None)
-        SV.supprimer(self.store, c["id"], self.admin)
-        self.assertEqual(SV.collaborateurs(self.store), [])
-        texte = str(self.store.historique())
-        self.assertNotIn("MARTIN", texte)
-        self.assertNotIn("claire.martin", texte)
-
-
-class TestMatricule(Base):
-    def test_generation_unique_et_configurable(self):
-        m1 = SV.generer(self.store, self.admin, "H1111")
-        m2 = SV.generer(self.store, self.admin, "H1111")
-        self.assertEqual((m1, m2), ("EU000001", "EU000002"))
-        SV.enregistrer_parametres(self.store, {"domaines_email": ["accor.com"],
-                                               "matricule": {"modele": "{PAYS}{AA}{N}", "largeur": 4, "depart": 1}},
-                                  self.admin)
-        self.assertEqual(SV.generer(self.store, self.admin, "H2222"), f"DE{AUJ.year % 100:02d}0001")
-        SV.creer(self.store, fiche(matricule=f"FR{AUJ.year % 100:02d}0001"), self.admin, None)
-        self.assertEqual(SV.generer(self.store, self.admin, "H1111"), f"FR{AUJ.year % 100:02d}0002")
 
 
 class TestIndicateurs(Base):
@@ -330,6 +310,65 @@ class TestLangue(Base):
         services = {e["code"]: e for e in SV.refs(self.store)["services"]}
         self.assertEqual(services["REC"]["traductions"], {"en": "Reception"})
         self.assertEqual(services["HEB"]["traductions"], {})   # vidées volontairement : pas de retour des valeurs par défaut
+
+
+class TestDroits(Base):
+    def setUp(self):
+        super().setUp()
+        SV.enregistrer_referentiel(self.store, "etablissements", [
+            {"code": "H1111", "libelle": "Adagio Paris Test", "pays": "FR"},
+            {"code": "H2222", "libelle": "Adagio Berlin Test", "pays": "DE"},
+            {"code": "H3333", "libelle": "Adagio Wien Test", "pays": "AT"}], self.admin)
+        for i, etab in enumerate(["H1111", "H2222", "H3333"]):
+            SV.creer(self.store, fiche(matricule=f"EU00{i}", email=f"p{i}.nom{i}@accor.com", nom=f"Nom{chr(65 + i)}",
+                                       prenom="Paul", etablissement=etab), self.admin, None)
+        self.h_admin = self.comme("admin@adagio-city.com", "App.Admin")
+
+    def etabs_vus(self, email):
+        r = self.client.get("/RHEUROPE/api/collaborateurs", headers=self.comme(email))
+        return r.status_code, sorted(c["etablissement"] for c in (r.get_json() if r.status_code == 200 else []))
+
+    def test_dop_gm_admin(self):
+        r = self.client.put("/RHEUROPE/api/utilisateurs", headers=self.h_admin,
+                            json={"email": "dop.france@adagio-city.com", "role": "dop", "sites": ["H1111", "H2222"]})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.client.put("/RHEUROPE/api/utilisateurs", headers=self.h_admin,
+                        json={"email": "gm.wien@adagio-city.com", "role": "gm", "sites": ["H3333"]})
+        self.assertEqual(self.etabs_vus("dop.france@adagio-city.com"), (200, ["H1111", "H2222"]))
+        self.assertEqual(self.etabs_vus("gm.wien@adagio-city.com"), (200, ["H3333"]))
+        self.assertEqual(self.etabs_vus("admin@adagio-city.com")[1], ["H1111", "H2222", "H3333"])
+        # Le DOP agit sur ses sites, pas au-delà ; l'export reste réservé à l'admin
+        h_dop = self.comme("dop.france@adagio-city.com")
+        r = self.client.post("/RHEUROPE/api/collaborateurs/verifier", headers=h_dop,
+                             json={"collaborateur": fiche(etablissement="H3333")})
+        self.assertIn("etablissement", r.get_json()["erreurs"])
+        self.assertEqual(self.client.get("/RHEUROPE/api/export", headers=h_dop).status_code, 403)
+
+    def test_gm_un_seul_etablissement_dop_au_moins_un(self):
+        r = self.client.put("/RHEUROPE/api/utilisateurs", headers=self.h_admin,
+                            json={"email": "gm@adagio-city.com", "role": "gm", "sites": ["H1111", "H2222"]})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.put("/RHEUROPE/api/utilisateurs", headers=self.h_admin,
+                            json={"email": "dop@adagio-city.com", "role": "dop", "sites": []})
+        self.assertEqual(r.status_code, 400)
+
+    def test_plus_d_effacement_ni_de_generateur(self):
+        c = SV.collaborateurs(self.store)[0]
+        r = self.client.delete(f"/RHEUROPE/api/collaborateurs/{c['id']}", headers=self.h_admin, json={"confirmation": "EFFACER"})
+        self.assertEqual(r.status_code, 405)
+        self.assertIn(self.client.post("/RHEUROPE/api/matricule/generer", headers=self.h_admin, json={}).status_code, (404, 405))
+
+    def test_desactivation_exige_la_date_de_fin(self):
+        c = SV.collaborateurs(self.store)[0]
+        r = self.client.post(f"/RHEUROPE/api/collaborateurs/{c['id']}/desactiver", headers=self.h_admin,
+                             json={"motif_sortie": "DEMISSION"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("date_fin", r.get_json()["erreurs"])
+        fin = (AUJ + timedelta(days=20)).isoformat()
+        r = self.client.post(f"/RHEUROPE/api/collaborateurs/{c['id']}/desactiver", headers=self.h_admin,
+                             json={"date_fin": fin, "motif_sortie": "DEMISSION"})
+        self.assertEqual(r.get_json()["collaborateur"]["date_fin"], fin)
+        self.assertTrue(r.get_json()["programme"])
 
 
 if __name__ == "__main__":
