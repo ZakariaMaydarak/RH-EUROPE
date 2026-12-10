@@ -37,8 +37,8 @@ function Liste({ id, valeur, elements, onChange, onBlur, erreur, vide, format })
   )
 }
 
-function ChoixManager({ valeur, resume, onChoix, exclure, etablissement, erreur, facultatif, onBlur }) {
-  const { t } = useT()
+function ChoixManager({ refs, valeur, resume, onChoix, exclure, etablissement, erreur, facultatif, onBlur }) {
+  const { t, ref } = useT()
   const [ouvert, setOuvert] = useState(false)
   const [q, setQ] = useState('')
   const [resultats, setResultats] = useState([])
@@ -67,7 +67,7 @@ function ChoixManager({ valeur, resume, onChoix, exclure, etablissement, erreur,
         <span className="avatar petit" aria-hidden="true">{(resume.prenom || '?')[0]}{(resume.nom || '')[0]}</span>
         <span className="personne-texte">
           <strong>{nomComplet(resume)}</strong>
-          <span>{resume.matricule} · {resume.etablissement}{resume.statut !== 'actif' ? ` · ${t('inactif')}` : ''}</span>
+          <span>{resume.matricule} · {ref(refs, 'etablissements', resume.etablissement)}{resume.statut !== 'actif' ? ` · ${t('inactif')}` : ''}</span>
         </span>
         <button type="button" className="bouton bouton-lien" onClick={() => setOuvert(true)}>{t('Changer')}</button>
         {facultatif && <button type="button" className="bouton bouton-lien" onClick={() => onChoix(null)}>{t('Retirer')}</button>}
@@ -94,7 +94,7 @@ function ChoixManager({ valeur, resume, onChoix, exclure, etablissement, erreur,
             <li key={m.id} id={`manager-${i}`} role="option" aria-selected={i === actif}
               className={i === actif ? 'actif' : ''} onMouseDown={(e) => { e.preventDefault(); choisir(m) }}>
               <strong>{nomComplet(m)}</strong>
-              <span>{m.poste} · {m.etablissement} · {m.matricule}</span>
+              <span>{m.poste} · {ref(refs, 'etablissements', m.etablissement)} · {m.matricule}</span>
             </li>
           ))}
         </ul>
@@ -209,14 +209,13 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
   }
 
   const titre = nouveau ? t('Nouveau collaborateur') : nomComplet(c)
-  const formatEtab = (e) => `${e.code} — ${nomRef(e)}`
 
   return (
     <>
       <EnTetePage
         retour={{ href: '#/collaborateurs', texte: t('Collaborateurs') }}
         titre={<>{titre}{c && <span className="titre-badge"><Statut statut={c.statut} /></span>}</>}
-        sousTitre={c ? `${c.matricule} · ${ref(refs, 'postes', c.poste)} · ${c.etablissement} — ${ref(refs, 'etablissements', c.etablissement)}`
+        sousTitre={c ? `${c.matricule} · ${ref(refs, 'postes', c.poste)} · ${ref(refs, 'etablissements', c.etablissement)}`
           : t('Tous les champs marqués * sont obligatoires.')}
         actions={c && (c.statut === 'actif'
           ? <Bouton variante="secondaire" icone="sortie" onClick={() => setModale('desactiver')} disabled={modifie}
@@ -261,7 +260,7 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
                   {doublon.collaborateurs.map((d) => (
                     <li key={d.id}>{admin || moi.sites.includes(d.etablissement)
                       ? <a href={`#/collaborateurs/${d.id}`} target="_blank" rel="noreferrer">{d.prenom} {d.nom}</a>
-                      : <>{d.prenom} {d.nom}</>} — {d.matricule} · {d.etablissement} · {statutTexte(d.statut)}</li>
+                      : <>{d.prenom} {d.nom}</>} — {d.matricule} · {ref(refs, 'etablissements', d.etablissement)} · {statutTexte(d.statut)}</li>
                   ))}
                 </ul>
               </div>
@@ -300,7 +299,7 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
             <h2 className="carte-titre"><Icone nom="hotel" />{t('Affectation')}</h2>
             <div className="grille-champs">
               <Champ id="etablissement" label={t('Établissement')} requis erreur={erreurDe('etablissement')}>
-                <Liste id="etablissement" valeur={form.etablissement} elements={etabsAutorises} format={formatEtab}
+                <Liste id="etablissement" valeur={form.etablissement} elements={etabsAutorises}
                   erreur={erreurDe('etablissement')} onBlur={toucher('etablissement')} onChange={(v) => changer('etablissement', v)} />
               </Champ>
               <Champ id="service" label={t('Service')} requis erreur={erreurDe('service')}>
@@ -311,7 +310,7 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
               </Champ>
               <Champ id="manager_id" label={t('Manager')} requis={!managerFacultatif} erreur={erreurDe('manager_id')}
                 aide={managerFacultatif ? t('Facultatif pour ce poste.') : t('Collaborateur actif existant dans la base (tous établissements).')}>
-                <ChoixManager valeur={form.manager_id} resume={manager} exclure={nouveau ? '' : id} etablissement={form.etablissement}
+                <ChoixManager refs={refs} valeur={form.manager_id} resume={manager} exclure={nouveau ? '' : id} etablissement={form.etablissement}
                   erreur={erreurDe('manager_id')} facultatif={managerFacultatif} onBlur={toucher('manager_id')}
                   onChoix={(m) => { setManager(m); changer('manager_id', m ? m.id : ''); setTouches((x) => ({ ...x, manager_id: true })) }} />
               </Champ>
@@ -358,7 +357,7 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
               <section className="carte">
                 <h2 className="carte-titre"><Icone nom="equipe" />{t('Équipe managée ({n})', { n: details.equipe.length })}</h2>
                 <ul className="liste-simple">
-                  {details.equipe.map((m) => <li key={m.id}><a href={`#/collaborateurs/${m.id}`}>{nomComplet(m)}</a><span>{m.etablissement}</span></li>)}
+                  {details.equipe.map((m) => <li key={m.id}><a href={`#/collaborateurs/${m.id}`}>{nomComplet(m)}</a><span>{ref(refs, 'etablissements', m.etablissement)}</span></li>)}
                 </ul>
               </section>
             )}
@@ -394,7 +393,7 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
         </>}>
           <p>{t('Un collaborateur portant les mêmes nom, prénom et date de naissance existe déjà :')}</p>
           <ul className="liste-erreurs">
-            {(doublon?.collaborateurs || []).map((d) => <li key={d.id}>{d.prenom} {d.nom} — {d.matricule} · {d.etablissement} · {statutTexte(d.statut)}</li>)}
+            {(doublon?.collaborateurs || []).map((d) => <li key={d.id}>{d.prenom} {d.nom} — {d.matricule} · {ref(refs, 'etablissements', d.etablissement)} · {statutTexte(d.statut)}</li>)}
           </ul>
           <p className="discret">{t("S'il s'agit de la même personne (retour, mutation), ouvrez plutôt sa fiche existante et réactivez-la ou modifiez son établissement.")}</p>
         </Modale>

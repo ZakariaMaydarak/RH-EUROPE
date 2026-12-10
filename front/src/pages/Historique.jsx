@@ -14,8 +14,8 @@ const CHAMPS = {
   statut: 'Statut', date_sortie: 'Date de sortie', motif_sortie: 'Motif de sortie', commentaire_sortie: 'Commentaire de sortie',
 }
 
-export default function Historique({ admin }) {
-  const { t, tn, dateHeure } = useT()
+export default function Historique({ admin, refs }) {
+  const { t, tn, ref, dateHeure } = useT()
   const [action, setAction] = useState('')
   const [q, setQ] = useState('')
   const [donnees, setDonnees] = useState(null)
@@ -63,7 +63,7 @@ export default function Historique({ admin }) {
                       <td className="nowrap">{dateHeure(e.le)}</td>
                       <td><Badge ton={TONS[e.action] || 'neutre'}>{t(donnees.actions[e.action] || e.action)}</Badge></td>
                       <td>{e.collaborateur_id && e.action !== 'effacement'
-                        ? <><a href={`#/collaborateurs/${e.collaborateur_id}`}>{e.nom_complet}</a><span className="discret"> · {e.matricule} · {e.etablissement}</span></>
+                        ? <><a href={`#/collaborateurs/${e.collaborateur_id}`}>{e.nom_complet}</a><span className="discret"> · {e.matricule} · {ref(refs, 'etablissements', e.etablissement)}</span></>
                         : e.nom_complet || <span className="discret">—</span>}</td>
                       <td>{e.par === 'automatisation' ? t('Désactivation automatique') : (e.par_nom || e.par)}</td>
                       <td>

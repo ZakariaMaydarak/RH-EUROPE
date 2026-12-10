@@ -156,7 +156,7 @@ export default function App() {
                 <strong>{moi.nom}</strong>
                 <span>{admin ? t('Administrateur · Europe')
                   : moi.role === 'dop' ? outils.tn(nbEtab, 'Directeur des opérations · {n} établissement', 'Directeur des opérations · {n} établissements')
-                    : t("Directeur d'hôtel · {etablissement}", { etablissement: moi.sites[0] || '—' })}</span>
+                    : t("Directeur d'hôtel · {etablissement}", { etablissement: outils.ref(refs, 'etablissements', moi.sites[0]) || '—' })}</span>
               </span>
             </div>
           </div>

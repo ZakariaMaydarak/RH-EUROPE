@@ -19,8 +19,8 @@ function Kpi({ libelle, valeur, detail, icone, ton, lien }) {
   return lien ? <a className="carte kpi" href={lien}>{contenu}</a> : <div className="carte kpi">{contenu}</div>
 }
 
-function ListeEcheances({ titre, icone, elements, vide, aujourdhui, mode }) {
-  const { t, tn, date } = useT()
+function ListeEcheances({ refs, titre, icone, elements, vide, aujourdhui, mode }) {
+  const { t, tn, ref, date } = useT()
   return (
     <section className="carte">
       <h2 className="carte-titre"><Icone nom={icone} />{titre}</h2>
@@ -37,7 +37,7 @@ function ListeEcheances({ titre, icone, elements, vide, aujourdhui, mode }) {
                   <span className="avatar petit" aria-hidden="true">{(p.prenom || '?').slice(0, 1)}{(p.nom || '').slice(0, 1)}</span>
                   <span className="personne-texte">
                     <strong>{p.prenom} {p.nom}</strong>
-                    <span>{p.poste} · {p.type_contrat} · {p.etablissement}</span>
+                    <span>{p.poste} · {p.type_contrat} · {ref(refs, 'etablissements', p.etablissement)}</span>
                   </span>
                   <span className={`echeance ${mode !== 'arrivee' && j <= 7 ? 'urgent' : ''}`}>
                     <strong>{date(p.date)}</strong><span>{quand}</span>
@@ -87,7 +87,7 @@ export default function TableauDeBord({ moi, refs, admin }) {
               <Icone nom="hotel" taille={16} />
               <select id="tdb-etab" value={etab} onChange={(e) => setEtab(e.target.value)}>
                 <option value="">{t('Tous les établissements')}</option>
-                {etablissements.map((e) => <option key={e.code} value={e.code}>{e.code} — {nomRef(e)}</option>)}
+                {etablissements.map((e) => <option key={e.code} value={e.code}>{nomRef(e)}</option>)}
               </select>
             </div>
           )}
@@ -127,12 +127,12 @@ export default function TableauDeBord({ moi, refs, admin }) {
           ) : (
             <>
               <div className="grille-3">
-                <ListeEcheances titre={t('Contrats arrivant à échéance')} icone="sablier" elements={donnees.listes.echeances}
+                <ListeEcheances refs={refs} titre={t('Contrats arrivant à échéance')} icone="sablier" elements={donnees.listes.echeances}
                   vide={tn(f.echeances, 'Aucun contrat à durée déterminée ne se termine dans les {n} prochains jours.', 'Aucun contrat à durée déterminée ne se termine dans les {n} prochains jours.')}
                   aujourdhui={donnees.aujourd_hui} />
-                <ListeEcheances titre={t('Prochains départs')} icone="sortie" elements={donnees.listes.departs}
+                <ListeEcheances refs={refs} titre={t('Prochains départs')} icone="sortie" elements={donnees.listes.departs}
                   vide={t('Aucun départ prévu dans les {n} prochains jours.', { n: f.departs })} aujourdhui={donnees.aujourd_hui} />
-                <ListeEcheances titre={t('Nouvelles arrivées')} icone="arrivee" elements={donnees.listes.arrivees}
+                <ListeEcheances refs={refs} titre={t('Nouvelles arrivées')} icone="arrivee" elements={donnees.listes.arrivees}
                   vide={t('Aucune arrivée récente ou à venir.')} aujourdhui={donnees.aujourd_hui} mode="arrivee" />
               </div>
               <h2 className="titre-section">{t('Répartition des effectifs actifs')}</h2>
@@ -147,7 +147,7 @@ export default function TableauDeBord({ moi, refs, admin }) {
               {!etab && donnees.par_etablissement.length > 1 && (
                 <section className="carte">
                   <h3 className="carte-titre"><Icone nom="hotel" />{t('Par établissement')}</h3>
-                  <Barres donnees={donnees.par_etablissement.map((e) => ({ ...e, libelle: `${e.code} — ${e.libelle}` }))}
+                  <Barres donnees={donnees.par_etablissement}
                     onClic={(d) => setEtab(d.code)} />
                 </section>
               )}

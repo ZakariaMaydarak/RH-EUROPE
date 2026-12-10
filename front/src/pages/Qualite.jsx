@@ -3,8 +3,8 @@ import { api } from '../api.js'
 import { Bandeau, Chargement, EnTetePage, Icone, Statut } from '../composants.jsx'
 import { useT } from '../i18n.js'
 
-export default function Qualite() {
-  const { t } = useT()
+export default function Qualite({ refs }) {
+  const { t, ref } = useT()
   const [donnees, setDonnees] = useState(null)
   const [erreur, setErreur] = useState(null)
   const [ouvert, setOuvert] = useState(null)
@@ -45,7 +45,7 @@ export default function Qualite() {
                       <tr key={x.id + i}>
                         <td className="mono">{x.matricule || '—'}</td>
                         <td><a href={`#/collaborateurs/${x.id}`}>{x.prenom} {x.nom}</a></td>
-                        <td>{x.etablissement}</td>
+                        <td>{ref(refs, 'etablissements', x.etablissement)}</td>
                         <td><Statut statut={x.statut} /></td>
                         <td>{x.detail}</td>
                       </tr>

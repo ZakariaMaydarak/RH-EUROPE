@@ -46,7 +46,7 @@ function Edition({ utilisateur, roles, refs, onFermer, onFait }) {
             {filtres.map((e) => (
               <label key={e.code} className="case">
                 <input type={unSeul ? 'radio' : 'checkbox'} name="sites" checked={v.sites.includes(e.code)} onChange={() => basculer(e.code)} />
-                <span className="mono">{e.code}</span> {nomRef(e)}
+                {nomRef(e)}
               </label>
             ))}
             {filtres.length === 0 && <p className="discret">{t('Aucun établissement.')}</p>}
@@ -59,7 +59,7 @@ function Edition({ utilisateur, roles, refs, onFermer, onFait }) {
 }
 
 export default function Utilisateurs({ refs, moi, notifier }) {
-  const { t, dateHeure } = useT()
+  const { t, ref, dateHeure } = useT()
   const [donnees, setDonnees] = useState(null)
   const [erreur, setErreur] = useState(null)
   const [edition, setEdition] = useState(null)   // null | 'nouveau' | utilisateur
@@ -94,7 +94,7 @@ export default function Utilisateurs({ refs, moi, notifier }) {
                   <tr key={u.email}>
                     <td><strong>{u.name || u.email}</strong><div className="discret">{u.email}</div></td>
                     <td><Badge ton={tons[u.role] || 'neutre'}>{donnees.roles[u.role] || u.role}</Badge></td>
-                    <td>{u.role === 'admin' ? <span className="discret">{t('Tous')}</span> : (u.sites || []).join(', ') || <span className="discret">—</span>}</td>
+                    <td>{u.role === 'admin' ? <span className="discret">{t('Tous')}</span> : (u.sites || []).map((s) => ref(refs, 'etablissements', s)).join(', ') || <span className="discret">—</span>}</td>
                     <td className="nowrap">{dateHeure(u.updated_at)}<div className="discret">{u.source === 'auto' ? t('automatique') : t('manuel')}</div></td>
                     <td className="actions-ligne">
                       <button type="button" className="bouton-icone" aria-label={t('Modifier {email}', { email: u.email })} onClick={() => setEdition({ ...u, sites: u.sites || [] })}><Icone nom="crayon" taille={16} /></button>

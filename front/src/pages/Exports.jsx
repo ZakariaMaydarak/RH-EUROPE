@@ -44,7 +44,7 @@ export default function Exports({ refs, notifier }) {
         <h2 className="carte-titre"><Icone nom="liste" />{t('Filtres')}</h2>
         <p className="discret">{t('Aucune case cochée dans un groupe = pas de filtre sur ce critère.')}</p>
         <Choix titre={t('Pays')} options={options(pays)} valeurs={f.pays} onChange={(v) => setF({ ...f, pays: v, etablissement: [] })} />
-        <Choix titre={t('Établissement')} options={etablissements.map((e) => ({ code: e.code, libelle: `${e.code} — ${nomRef(e)}` }))}
+        <Choix titre={t('Établissement')} options={etablissements.map((e) => ({ code: e.code, libelle: nomRef(e) }))}
           valeurs={f.etablissement} onChange={(v) => setF({ ...f, etablissement: v })} />
         <Choix titre={t('Service')} options={options(refs.services)} valeurs={f.service} onChange={(v) => setF({ ...f, service: v })} />
         <Choix titre={t('Type de contrat')} options={options(refs.types_contrat)} valeurs={f.type_contrat} onChange={(v) => setF({ ...f, type_contrat: v })} />

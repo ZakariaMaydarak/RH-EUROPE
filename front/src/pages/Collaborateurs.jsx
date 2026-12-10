@@ -11,7 +11,7 @@ const COLONNES = [
   { cle: 'statut', titre: 'Statut' },
   { cle: 'poste', titre: 'Poste', ref: 'postes' },
   { cle: 'service', titre: 'Service', ref: 'services' },
-  { cle: 'etablissement', titre: 'Établissement' },
+  { cle: 'etablissement', titre: 'Établissement', ref: 'etablissements' },
   { cle: 'type_contrat', titre: 'Contrat', ref: 'types_contrat' },
   { cle: 'date_debut', titre: 'Début', date: true },
   { cle: 'date_fin', titre: 'Fin', date: true },
@@ -49,7 +49,7 @@ export default function Collaborateurs({ refs, params, moi, admin }) {
     const res = liste.filter((c) => {
       for (const f of FILTRES) if (filtres[f.cle] && c[f.cle] !== filtres[f.cle]) return false
       if (!mots.length) return true
-      const cible = sansAccents([c.matricule, c.nom, c.prenom, c.email, c.manager_nom, c.etablissement,
+      const cible = sansAccents([c.matricule, c.nom, c.prenom, c.email, c.manager_nom, c.etablissement, ref(refs, 'etablissements', c.etablissement),
         ref(refs, 'postes', c.poste), ref(refs, 'services', c.service)].join(' '))
       return mots.every((m) => cible.includes(m))
     })
@@ -62,7 +62,7 @@ export default function Collaborateurs({ refs, params, moi, admin }) {
     if (f.cle === 'statut') return [{ code: 'actif', libelle: t('Actifs') }, { code: 'inactif', libelle: t('Inactifs') }]
     const presents = new Set((liste || []).map((c) => c[f.cle]))
     return refs[f.ref].filter((e) => presents.has(e.code))
-      .map((e) => ({ code: e.code, libelle: f.cle === 'etablissement' ? `${e.code} — ${nomRef(e)}` : nomRef(e) }))
+      .map((e) => ({ code: e.code, libelle: nomRef(e) }))
   }
   const nbFiltres = Object.entries(filtres).filter(([k, v]) => v && k !== 'statut').length + (texte ? 1 : 0)
   const pages = Math.max(1, Math.ceil(resultat.length / PAR_PAGE))
@@ -73,7 +73,7 @@ export default function Collaborateurs({ refs, params, moi, admin }) {
     <>
       <EnTetePage
         titre={t('Collaborateurs')}
-        sousTitre={admin ? t('Tous les établissements européens') : t('Vos établissements : {liste}', { liste: moi.sites.join(', ') || t('aucun') })}
+        sousTitre={admin ? t('Tous les établissements européens') : t('Vos établissements : {liste}', { liste: moi.sites.map((s) => ref(refs, 'etablissements', s)).join(', ') || t('aucun') })}
         actions={<a className="bouton bouton-primaire" href="#/collaborateurs/nouveau"><Icone nom="plus" />{t('Ajouter un collaborateur')}</a>}
       />
       {erreur && <Bandeau ton="danger">{erreur}</Bandeau>}
