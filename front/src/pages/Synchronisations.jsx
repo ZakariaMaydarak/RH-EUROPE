@@ -47,8 +47,8 @@ function Outil({ o, notifier, recharger }) {
       </section>
     )
   }
-  const conf = o.configuration || {}
-  const configure = conf.client_id && conf.client_secret && conf.groupe
+  const conf = o.configuration || { variables: [] }
+  const configure = conf.variables.every((v) => v.present)
 
   const enregistrer = async () => {
     if (mode === 'actif' && !window.confirm(t('Activer l\'envoi de toutes les fiches complètes vers {outil} ?', { outil: o.nom }))) return
@@ -86,9 +86,9 @@ function Outil({ o, notifier, recharger }) {
         <div>
           <h3 className="sous-titre-carte">{t('Identifiants (paramètres du serveur)')}</h3>
           <ul className="liste-verifs">
-            {[['client_id', 'RHEUROPE_360_CLIENT_ID'], ['client_secret', 'RHEUROPE_360_CLIENT_SECRET'], ['groupe', 'RHEUROPE_360_GROUP_ID']].map(([k, v]) => (
-              <li key={k}><Icone nom={conf[k] ? 'valide' : 'erreur'} taille={16} className={conf[k] ? 'ok' : 'ko'} /><code>{v}</code>
-                <span className="discret">{conf[k] ? t('renseigné') : t('absent')}</span></li>
+            {conf.variables.map((v) => (
+              <li key={v.nom}><Icone nom={v.present ? 'valide' : 'erreur'} taille={16} className={v.present ? 'ok' : 'ko'} /><code>{v.nom}</code>
+                <span className="discret">{v.present ? t('renseigné') : t('absent')}</span></li>
             ))}
           </ul>
           <p className="discret">{t('Serveur : {url}', { url: conf.base_url })}. {t('Les valeurs ne sont jamais affichées.')}</p>
@@ -112,7 +112,7 @@ function Outil({ o, notifier, recharger }) {
           )}
           <label className="case">
             <input type="checkbox" checked={invitation} onChange={(e) => setInvitation(e.target.checked)} />
-            {t('Envoyer l\'e-mail d\'invitation 360Learning à la création du compte')}
+            {t('Envoyer l\'e-mail d\'invitation de {outil} à la création du compte', { outil: o.nom })}
           </label>
           <div className="barre-enregistrer"><span className="espace" />
             <Bouton icone="valide" disabled={!modifie} chargement={enCours === 'enregistrer'} onClick={enregistrer}>{t('Enregistrer')}</Bouton></div>
@@ -173,6 +173,7 @@ export default function Synchronisations({ refs, notifier }) {
   if (erreur) return <Bandeau ton="danger">{erreur}</Bandeau>
   if (!donnees) return <Chargement />
   const nomEtab = (code) => nomRef(refs.etablissements.find((e) => e.code === code)) || code
+  const noms = Object.fromEntries(donnees.outils.map((o) => [o.code, o.nom]))
   const outils = donnees.outils.map((o) => ({ ...o, lignes: o.lignes.map((l) => ({ ...l, etablissement_nom: nomEtab(l.etablissement) })) }))
 
   return (
@@ -187,14 +188,13 @@ export default function Synchronisations({ refs, notifier }) {
         <h2 className="carte-titre"><Icone nom="historique" />{t('Derniers passages')}</h2>
         {donnees.cycles.length === 0 ? <Vide icone="historique" titre={t('Aucun passage pour le moment')} /> : (
           <ul className="liste-simple">
-            {donnees.cycles.map((c, i) => {
-              const r = c.outils?.['360learning'] || {}
-              return (
-                <li key={i}><span>{dateHeure(c.debut)}</span>
-                  <span>{r.erreur || t('{envoyes} envoyée(s) · {simules} simulée(s) · {incomplets} incomplète(s) · {erreurs} en erreur',
-                    { envoyes: r.envoyes || 0, simules: r.simules || 0, incomplets: r.incomplets || 0, erreurs: r.erreurs || 0 })}</span></li>
-              )
-            })}
+            {donnees.cycles.map((c, i) => (
+              <li key={i} className="passage"><span>{dateHeure(c.debut)}</span>
+                <span>{Object.entries(c.outils || {}).map(([code, r]) => (
+                  <span key={code} className="passage-outil"><strong>{noms[code] || code}</strong> : {r.erreur || t('{envoyes} envoyée(s) · {simules} simulée(s) · {incomplets} incomplète(s) · {erreurs} en erreur',
+                    { envoyes: r.envoyes || 0, simules: r.simules || 0, incomplets: r.incomplets || 0, erreurs: r.erreurs || 0 })}</span>
+                ))}{!Object.keys(c.outils || {}).length && <span className="discret">{c.message || '—'}</span>}</span></li>
+            ))}
           </ul>
         )}
       </section>

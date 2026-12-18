@@ -428,7 +428,7 @@ class TestSynchro(Base):
 
     def test_simulation_par_defaut_n_envoie_rien(self):
         faux = Faux360()
-        r = self.SY.cycle(self.store, client_360=faux)
+        r = self.SY.cycle(self.store, clients={"360learning": faux})
         self.assertEqual(faux.appels, [])
         self.assertEqual(r["outils"]["360learning"]["simules"], 2)
         self.assertEqual(self.etat(self.c["id"])["plan"][0]["action"], "creation")
@@ -438,7 +438,7 @@ class TestSynchro(Base):
     def test_pilote_n_envoie_que_le_matricule_liste(self):
         self.SY.enregistrer_config(self.store, "360learning", {"mode": "pilote", "pilote": ["eu002"]}, self.admin)
         faux = Faux360()
-        self.SY.cycle(self.store, client_360=faux)
+        self.SY.cycle(self.store, clients={"360learning": faux})
         self.assertEqual([a for a in faux.appels if a[0] == "creer"], [("creer", "lea.petit@accor.com", False)])
         self.assertEqual(self.etat(self.chef["id"])["statut"], "hors_pilote")
         self.assertEqual(self.etat(self.c["id"])["statut"], "a_jour")
@@ -446,49 +446,119 @@ class TestSynchro(Base):
     def test_cycle_de_vie_creation_modification_sortie_retour(self):
         self.SY.enregistrer_config(self.store, "360learning", {"mode": "actif"}, self.admin)
         faux = Faux360(existants={"chef.durand@accor.com": "c" * 24})
-        self.SY.cycle(self.store, client_360=faux)
+        self.SY.cycle(self.store, clients={"360learning": faux})
         uid = self.etat(self.c["id"])["id_externe"]
         self.assertIn(("manager+", uid, "c" * 24), faux.appels)          # lien vers le manager déjà présent dans 360
         self.assertEqual(self.etat(self.chef["id"])["id_externe"], "c" * 24)   # compte existant relié, pas recréé
         # Rien n'a changé : aucun appel
         faux.appels.clear()
         self.SY.signaler(self.store, None)
-        self.SY.cycle(self.store, client_360=faux)
+        self.SY.cycle(self.store, clients={"360learning": faux})
         self.assertEqual(faux.appels, [])
         # Modification du poste
         SV.modifier(self.store, self.c["id"], fiche(matricule="EU002", email="lea.petit@accor.com", nom="Petit",
                                                      prenom="Lea", poste="NIGHT", manager_id=self.chef["id"]), self.admin, None)
         self.SY.signaler(self.store, [self.c["id"]])
-        self.SY.cycle(self.store, client_360=faux)
+        self.SY.cycle(self.store, clients={"360learning": faux})
         self.assertEqual(faux.appels, [("modifier", uid, "Veilleur / Veilleuse de nuit")])
         # Sortie puis retour
         faux.appels.clear()
         SV.desactiver(self.store, self.c["id"], self.admin, None, (AUJ - timedelta(days=1)).isoformat(), "DEMISSION")
         self.SY.signaler(self.store, [self.c["id"]])
-        self.SY.cycle(self.store, client_360=faux)
+        self.SY.cycle(self.store, clients={"360learning": faux})
         self.assertEqual(faux.appels, [("supprimer", uid)])
         faux.appels.clear()
         SV.reactiver(self.store, self.c["id"], self.admin, None, {"type_contrat": "CDI", "date_fin": ""})
         self.SY.signaler(self.store, [self.c["id"]])
-        self.SY.cycle(self.store, client_360=faux)
+        self.SY.cycle(self.store, clients={"360learning": faux})
         self.assertEqual([a[0] for a in faux.appels][:2], ["creer", "activer"])
         self.assertEqual(self.etat(self.c["id"])["id_externe"], uid)
 
     def test_erreur_reessayee_au_cycle_suivant(self):
         self.SY.enregistrer_config(self.store, "360learning", {"mode": "actif"}, self.admin)
-        self.SY.cycle(self.store, client_360=Faux360(echec=True))
+        self.SY.cycle(self.store, clients={"360learning": Faux360(echec=True)})
         e = self.etat(self.c["id"])
         self.assertEqual((e["statut"], e["a_traiter"]), ("erreur", True))
-        self.SY.cycle(self.store, client_360=Faux360())
+        self.SY.cycle(self.store, clients={"360learning": Faux360()})
         self.assertEqual(self.etat(self.c["id"])["statut"], "a_jour")
 
     def test_api_reservee_admin_et_sans_secret(self):
         r = self.client.get("/RHEUROPE/api/synchronisations", headers=self.comme("h1111-gm@accor.com"))
         self.assertEqual(r.status_code, 403)
         r = self.client.get("/RHEUROPE/api/synchronisations", headers=self.comme("admin@adagio-city.com", "App.Admin"))
-        conf = r.get_json()["outils"][0]["configuration"]
-        self.assertEqual(set(conf), {"client_id", "client_secret", "groupe", "base_url"})
-        self.assertIs(conf["client_secret"], False)          # présence seulement, jamais la valeur
+        for outil in r.get_json()["outils"][:2]:
+            conf = outil["configuration"]
+            self.assertEqual(set(conf), {"variables", "base_url"})
+            self.assertTrue(all(set(v) == {"nom", "present"} for v in conf["variables"]))   # jamais la valeur
+
+
+class FauxExpensya:
+    def __init__(self, existants=None):
+        self.appels, self.existants, self.n = [], dict(existants or {}), 0
+
+    def chercher_par_mail(self, mail):
+        self.appels.append(("chercher", mail))
+        return {"Id": self.existants[mail], "Mail": mail} if mail in self.existants else None
+
+    def creer(self, donnees):
+        self.appels.append(("creer", donnees["Mail"], donnees.get("ReviewerMail"), donnees["UserType"]))
+        self.n += 1
+        return f"00000000-0000-0000-0000-{self.n:012d}"
+
+    def modifier(self, uid, donnees):
+        self.appels.append(("modifier", uid, donnees["JobTitle"], donnees.get("ReviewerMail")))
+
+    def changer_etat(self, uid, operation):
+        self.appels.append(("etat", uid, operation))
+
+
+class TestSynchroExpensya(Base):
+    def setUp(self):
+        super().setUp()
+        from RHEUROPE import synchro as SY
+        self.SY = SY
+        self.chef = SV.creer(self.store, fiche(matricule="EU001", email="chef.durand@accor.com", nom="Durand", prenom="Chef"),
+                             self.admin, None)
+        self.c = SV.creer(self.store, fiche(matricule="EU002", email="lea.petit@accor.com", nom="Petit", prenom="Lea",
+                                            poste="RECEP", manager_id=self.chef["id"]), self.admin, None)
+        SY.enregistrer_config(self.store, "360learning", {"mode": "desactive"}, self.admin)
+        SY.signaler(self.store, None)
+
+    def etat(self, cid):
+        return self.SY.etats(self.store)[cid]["expensya"]
+
+    def test_simulation_montre_le_corps_sans_envoyer(self):
+        self.SY.cycle(self.store, clients={"expensya": FauxExpensya()})
+        plan = self.etat(self.c["id"])["plan"]
+        self.assertEqual(plan[0]["action"], "creation")
+        self.assertEqual(plan[0]["donnees"]["UserType"], 1)
+        self.assertEqual((plan[0]["donnees"]["Language"], plan[0]["donnees"]["LocalCurrency"]), ("FR", "EUR"))
+
+    def test_cycle_de_vie_et_valideur(self):
+        self.SY.enregistrer_config(self.store, "expensya", {"mode": "actif"}, self.admin)
+        faux = FauxExpensya(existants={"chef.durand@accor.com": "chef-guid"})
+        self.SY.cycle(self.store, clients={"expensya": faux})
+        # Le manager existait déjà : relié, puis valideur de son équipe
+        self.assertEqual(self.etat(self.chef["id"])["id_externe"], "chef-guid")
+        self.assertIn(("creer", "lea.petit@accor.com", "chef.durand@accor.com", 1), faux.appels)
+        uid = self.etat(self.c["id"])["id_externe"]
+        faux.appels.clear()
+        SV.desactiver(self.store, self.c["id"], self.admin, None, (AUJ - timedelta(days=1)).isoformat(), "DEMISSION")
+        self.SY.signaler(self.store, [self.c["id"]])
+        self.SY.cycle(self.store, clients={"expensya": faux})
+        self.assertEqual(faux.appels, [("etat", uid, 4)])
+        faux.appels.clear()
+        SV.reactiver(self.store, self.c["id"], self.admin, None, {"type_contrat": "CDI", "date_fin": ""})
+        self.SY.signaler(self.store, [self.c["id"]])
+        self.SY.cycle(self.store, clients={"expensya": faux})
+        self.assertEqual(faux.appels[0], ("etat", uid, 3))
+        self.assertEqual(faux.appels[1][0], "modifier")
+
+    def test_sans_identifiants_rien_ne_part(self):
+        self.SY.enregistrer_config(self.store, "expensya", {"mode": "actif"}, self.admin)
+        r = self.SY.cycle(self.store)
+        self.assertIn("erreur", r["outils"]["expensya"])
+        self.assertTrue(self.etat(self.c["id"])["a_traiter"])
 
 
 if __name__ == "__main__":

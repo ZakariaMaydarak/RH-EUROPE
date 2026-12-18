@@ -582,20 +582,12 @@ def api_synchronisation_lancer():
     return jsonify(SY.cycle(store, tout=bool(_corps().get("tout"))))
 
 
-@bp.route("/api/synchronisations/360learning/tester", methods=["POST"])
-def api_synchronisation_tester_360():
-    """Teste uniquement l'authentification (obtention d'un jeton), sans rien écrire."""
+@bp.route("/api/synchronisations/<code>/tester", methods=["POST"])
+def api_synchronisation_tester(code):
+    """Teste l'accès à l'outil, en lecture seule (rien n'est écrit)."""
     _exiger("admin")
-    from .connecteur_360 import Client360, Erreur360, est_configure
-    if not est_configure():
-        abort(400, description=_("Identifiants 360Learning absents : RHEUROPE_360_CLIENT_ID, RHEUROPE_360_CLIENT_SECRET et RHEUROPE_360_GROUP_ID."))
-    try:
-        Client360().tester()
-    except Erreur360 as e:
-        return jsonify({"ok": False, "message": str(e)})
-    except Exception as e:  # noqa: BLE001
-        return jsonify({"ok": False, "message": f"{type(e).__name__} : {e}"[:300]})
-    return jsonify({"ok": True})
+    ok, message = SY.tester(code)
+    return jsonify({"ok": ok, "message": message})
 
 
 # --------------------------------------------------------------------------- #

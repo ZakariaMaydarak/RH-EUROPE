@@ -16,19 +16,21 @@ Garde-fous (par outil, page Synchronisations)
   - pilote     : seuls les matricules listés sont envoyés (test sur un utilisateur) ;
   - actif      : toutes les fiches complètes sont envoyées.
 
-Outils : 360Learning (connecteur_360.py). Expensya (Medius) et l'annuaire Adagio sont
-déclarés mais pas encore branchés (documentation API / décision IT en attente).
+Outils : 360Learning (connecteur_360.py), Expensya / Medius (connecteur_expensya.py).
+L'annuaire Adagio est déclaré mais pas encore branché (choix à faire avec l'IT).
+Chaque connecteur expose : NOM, configuration(), est_configure(), client(),
+reference_manager(etat_manager, manager), traiter(client, fiche, etat, ref_manager, idx,
+simulation, invitation) → (nouvel état, actions).
 """
 
-import hashlib
-import json
+import importlib
 import os
 import threading
-from datetime import datetime, timezone
 
 from . import referentiels as R
 from . import service as SV
 from .i18n import _
+from .synchro_base import maintenant
 from .validation import verifier
 
 FICHIER_CONFIG = "synchro_config.json"
@@ -37,21 +39,21 @@ FICHIER_CYCLES = "synchro_cycles.json"
 MODES = ("desactive", "simulation", "pilote", "actif")
 
 OUTILS = {
-    "360learning": {"nom": "360Learning", "branche": True},
-    "expensya": {"nom": "Expensya (Medius)", "branche": False,
-                 "raison": "Documentation de l'API à obtenir auprès de Medius (non publique)."},
-    "annuaire": {"nom": "Annuaire Adagio (Entra ID)", "branche": False,
+    "360learning": {"nom": "360Learning", "module": "connecteur_360"},
+    "expensya": {"nom": "Expensya (Medius)", "module": "connecteur_expensya"},
+    "annuaire": {"nom": "Annuaire Adagio (Entra ID)",
                  "raison": "Méthode à valider avec l'IT (annuaire cloud ou AD synchronisé)."},
 }
-LANGUE_PAR_PAYS = {"FR": "fr", "BE": "fr", "LU": "fr", "DE": "de", "AT": "de", "CH": "de",
-                   "IT": "it", "ES": "es"}
+for _meta in OUTILS.values():
+    _meta["branche"] = "module" in _meta
+
+
+def connecteur(code):
+    return importlib.import_module("." + OUTILS[code]["module"], __package__)
+
 
 _verrou_cycle = threading.Lock()
 _en_cours = {"depuis": None}
-
-
-def maintenant():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 # --------------------------------------------------------------------------- #
@@ -124,90 +126,15 @@ def problemes(fiche, tous, refs, params):
     return sorted(erreurs)
 
 
-def corps_360(fiche, idx):
-    etab = idx["etablissements"].get(fiche.get("etablissement")) or {}
-    return {
-        "mail": fiche["email"], "firstName": fiche["prenom"], "lastName": fiche["nom"],
-        "job": R.libelle(idx, "postes", fiche.get("poste"), base=True),
-        "organization": etab.get("libelle") or fiche.get("etablissement"),
-        "lang": LANGUE_PAR_PAYS.get(etab.get("pays"), "en"),
-    }
-
-
-def empreinte(*elements):
-    return hashlib.sha256(json.dumps(elements, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
-
-
-# --------------------------------------------------------------------------- #
-# 360Learning : une fiche
-# --------------------------------------------------------------------------- #
-def traiter_360(client, fiche, e, manager_ext, idx, simulation, invitation):
-    """Renvoie (nouvel état, actions). `e` : état actuel de la fiche pour l'outil."""
-    corps = corps_360(fiche, idx)
-    actif = fiche.get("statut") == "actif"
-    emp = empreinte(corps, actif, manager_ext)
-    if e.get("empreinte") == emp and e.get("statut") == "a_jour":
-        return {**e, "a_traiter": False}, []
-    uid, actions = e.get("id_externe"), []
-
-    if not actif:
-        if uid and not e.get("supprime"):
-            actions.append({"action": "suppression", "detail": f"DELETE /api/v2/users/{uid}"})
-            if not simulation:
-                client.supprimer(uid)
-        nouveau = {"supprime": bool(uid)}
-    else:
-        if not uid and not simulation:
-            trouve = client.chercher_par_mail(corps["mail"])
-            if trouve:
-                uid = _id_360(trouve)
-                actions.append({"action": "liaison", "detail": f"compte existant {uid} (même e-mail)"})
-        if uid and e.get("supprime"):
-            actions.append({"action": "restauration", "detail": "POST /api/v2/users puis PUT …/activate"})
-            if not simulation:
-                client.creer(corps, invitation)
-                client.activer(uid)
-        if not uid:
-            actions.append({"action": "creation", "detail": "POST /api/v2/users", "donnees": corps})
-            if not simulation:
-                uid = _id_360(client.creer(corps, invitation))
-        else:
-            actions.append({"action": "mise_a_jour", "detail": f"PATCH /api/v2/users/{uid}", "donnees": corps})
-            if not simulation:
-                client.modifier(uid, corps)
-        ancien_manager = e.get("manager_ext")
-        if manager_ext != ancien_manager:
-            if ancien_manager:
-                actions.append({"action": "manager_retire", "detail": ancien_manager})
-                if not simulation:
-                    client.retirer_manager(uid, ancien_manager)
-            if manager_ext:
-                actions.append({"action": "manager_ajoute", "detail": manager_ext})
-                if not simulation:
-                    client.ajouter_manager(uid, manager_ext)
-        nouveau = {"supprime": False, "manager_ext": manager_ext}
-
-    if simulation:
-        return {**e, "a_traiter": False, "statut": "simule", "plan": actions, "le": maintenant()}, actions
-    return {**e, **nouveau, "a_traiter": False, "statut": "a_jour", "id_externe": uid, "empreinte": emp,
-            "plan": None, "erreur": None, "le": maintenant(), "envoye_le": maintenant()}, actions
-
-
-def _id_360(utilisateur):
-    from .connecteur_360 import identifiant
-    uid = identifiant(utilisateur)
-    if not uid:
-        raise RuntimeError("Réponse 360Learning sans identifiant d'utilisateur.")
-    return uid
-
-
 # --------------------------------------------------------------------------- #
 # Cycle
 # --------------------------------------------------------------------------- #
-def cycle(store, client_360=None, tout=False):
-    """Traite les fiches « à traiter » (tout=True : toutes). Un seul cycle à la fois."""
+def cycle(store, clients=None, tout=False):
+    """Traite les fiches « à traiter » pour chaque outil branché (tout=True : toutes).
+    `clients` : {code: client} pour les tests (sinon client réel de chaque connecteur).
+    Un seul cycle à la fois."""
     if not _verrou_cycle.acquire(blocking=False):
-        return {"ok": False, "message": "Une synchronisation est déjà en cours."}
+        return {"ok": False, "message": _("Une synchronisation est déjà en cours.")}
     _en_cours["depuis"] = maintenant()
     resume = {"debut": maintenant(), "outils": {}}
     try:
@@ -217,59 +144,14 @@ def cycle(store, client_360=None, tout=False):
         tous = SV.collaborateurs(store)
         refs, params = SV.refs(store), SV.parametres(store)
         idx = R.index(refs)
-        etat_tout = etats(store)
-        code = "360learning"
-        c = conf[code]
-        compte = {"envoyes": 0, "simules": 0, "incomplets": 0, "hors_pilote": 0, "erreurs": 0, "inchanges": 0}
-        if c["mode"] != "desactive":
-            from .connecteur_360 import Client360, est_configure
-            reel = c["mode"] in ("pilote", "actif")
-            if reel and client_360 is None:
-                if not est_configure():
-                    resume["outils"][code] = {"erreur": "Identifiants 360Learning absents (App Settings)."}
-                    return resume
-                client_360 = Client360()
-            par_id = {f["id"]: f for f in tous}
-            # Les managers passent avant leurs équipes (leur identifiant 360Learning sert au lien).
-            ordre = sorted(tous, key=lambda f: 0 if any(x.get("manager_id") == f["id"] for x in tous) else 1)
-            for f in ordre:
-                e = (etat_tout.get(f["id"]) or {}).get(code) or {}
-                if not e.get("a_traiter"):
-                    continue
-                if c["mode"] == "pilote" and (f.get("matricule") or "").upper() not in c["pilote"]:
-                    nouvel = {**e, "a_traiter": False, "statut": "hors_pilote", "le": maintenant()}
-                    compte["hors_pilote"] += 1
-                else:
-                    bloquants = problemes(f, tous, refs, params) if f.get("statut") == "actif" else []
-                    if bloquants:
-                        nouvel = {**e, "a_traiter": False, "statut": "incomplet", "manquants": bloquants,
-                                  "le": maintenant()}
-                        compte["incomplets"] += 1
-                    else:
-                        manager = par_id.get(f.get("manager_id"))
-                        manager_ext = ((etat_tout.get(manager["id"]) or {}).get(code) or {}).get("id_externe") \
-                            if manager else None
-                        try:
-                            nouvel, actions = traiter_360(client_360, f, e, manager_ext, idx,
-                                                          simulation=not reel, invitation=c["invitation"])
-                            if not actions:
-                                compte["inchanges"] += 1
-                            elif reel:
-                                compte["envoyes"] += 1
-                                SV.journaliser(store, {"email": "synchronisation", "nom": "Synchronisation 360Learning"},
-                                               "synchronisation", f,
-                                               detail="360Learning : " + ", ".join(a["action"] for a in actions))
-                            else:
-                                compte["simules"] += 1
-                        except Exception as exc:  # noqa: BLE001 — une fiche en erreur n'arrête pas le cycle
-                            nouvel = {**e, "a_traiter": True, "statut": "erreur", "erreur": str(exc)[:300],
-                                      "le": maintenant()}
-                            compte["erreurs"] += 1
-                with store.verrou:              # écriture fiche par fiche : rien de perdu en cas d'arrêt
-                    etat_tout = etats(store)
-                    etat_tout.setdefault(f["id"], {})[code] = nouvel
-                    store.ecrire(FICHIER_ETAT, etat_tout)
-        resume["outils"][code] = {"mode": c["mode"], **compte}
+        par_id = {f["id"]: f for f in tous}
+        # Les managers passent avant leurs équipes (leur compte sert au lien manager / valideur).
+        managers = {f.get("manager_id") for f in tous}
+        ordre = sorted(tous, key=lambda f: 0 if f["id"] in managers else 1)
+        for code, meta in OUTILS.items():
+            if meta["branche"] and conf[code]["mode"] != "desactive":
+                resume["outils"][code] = _cycle_outil(store, code, conf[code], ordre, par_id, tous, refs, params, idx,
+                                                      (clients or {}).get(code))
         return resume
     finally:
         resume["fin"] = maintenant()
@@ -278,6 +160,65 @@ def cycle(store, client_360=None, tout=False):
             store.ecrire(FICHIER_CYCLES, ([resume] + cycles)[:50])
         _en_cours["depuis"] = None
         _verrou_cycle.release()
+
+
+def _cycle_outil(store, code, c, ordre, par_id, tous, refs, params, idx, cli):
+    mod = connecteur(code)
+    reel = c["mode"] in ("pilote", "actif")
+    if reel and cli is None:
+        if not mod.est_configure():
+            return {"mode": c["mode"], "erreur": _("Identifiants {outil} absents (paramètres du serveur).", outil=mod.NOM)}
+        cli = mod.client()
+    compte = {"envoyes": 0, "simules": 0, "incomplets": 0, "hors_pilote": 0, "erreurs": 0, "inchanges": 0}
+    for f in ordre:
+        etat_tout = etats(store)
+        e = (etat_tout.get(f["id"]) or {}).get(code) or {}
+        if not e.get("a_traiter"):
+            continue
+        if c["mode"] == "pilote" and (f.get("matricule") or "").upper() not in c["pilote"]:
+            nouvel = {**e, "a_traiter": False, "statut": "hors_pilote", "le": maintenant()}
+            compte["hors_pilote"] += 1
+        else:
+            bloquants = problemes(f, tous, refs, params) if f.get("statut") == "actif" else []
+            if bloquants:
+                nouvel = {**e, "a_traiter": False, "statut": "incomplet", "manquants": bloquants, "le": maintenant()}
+                compte["incomplets"] += 1
+            else:
+                manager = par_id.get(f.get("manager_id"))
+                ref = mod.reference_manager(((etat_tout.get(manager["id"]) or {}).get(code)) if manager else None, manager)
+                try:
+                    nouvel, actions = mod.traiter(cli, f, e, ref, idx, simulation=not reel, invitation=c["invitation"])
+                    if not actions:
+                        compte["inchanges"] += 1
+                    elif reel:
+                        compte["envoyes"] += 1
+                        SV.journaliser(store, {"email": "synchronisation", "nom": f"Synchronisation {mod.NOM}"},
+                                       "synchronisation", f,
+                                       detail=f"{mod.NOM} : " + ", ".join(a["action"] for a in actions))
+                    else:
+                        compte["simules"] += 1
+                except Exception as exc:  # noqa: BLE001 — une fiche en erreur n'arrête pas le cycle
+                    nouvel = {**e, "a_traiter": True, "statut": "erreur", "erreur": str(exc)[:300], "le": maintenant()}
+                    compte["erreurs"] += 1
+        with store.verrou:              # écriture fiche par fiche : rien de perdu en cas d'arrêt
+            etat_tout = etats(store)
+            etat_tout.setdefault(f["id"], {})[code] = nouvel
+            store.ecrire(FICHIER_ETAT, etat_tout)
+    return {"mode": c["mode"], **compte}
+
+
+def tester(code):
+    """Teste l'accès à l'outil (lecture seule). Renvoie (ok, message)."""
+    if code not in OUTILS or not OUTILS[code]["branche"]:
+        raise SV.ErreurMetier(_("Outil inconnu."), 404)
+    mod = connecteur(code)
+    if not mod.est_configure():
+        return False, _("Identifiants {outil} absents (paramètres du serveur).", outil=mod.NOM)
+    try:
+        mod.client().tester()
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)[:300]
+    return True, None
 
 
 # --------------------------------------------------------------------------- #
@@ -292,7 +233,6 @@ def etat_fiche(store, cid):
 
 
 def tableau(store):
-    from .connecteur_360 import configuration
     conf, tout, tous = config(store), etats(store), SV.collaborateurs(store)
     par_id = {c["id"]: c for c in tous}
     outils = []
@@ -314,6 +254,6 @@ def tableau(store):
         lignes.sort(key=lambda l: (ordre.get(l["statut"], 9), l["nom"] or ""))
         outils.append({"code": code, "nom": meta["nom"], "branche": meta["branche"], "raison": _(meta["raison"]) if meta.get("raison") else None,
                        **conf[code], "statuts": statuts, "lignes": lignes[:300],
-                       "configuration": configuration() if code == "360learning" else None})
+                       "configuration": connecteur(code).configuration() if meta["branche"] else None})
     return {"outils": outils, "cycles": store.lire(FICHIER_CYCLES, [])[:10], "en_cours": occupe(),
             "intervalle_minutes": int(os.environ.get("RHEUROPE_SYNCHRO_MINUTES", "5"))}

@@ -75,7 +75,10 @@ Référentiel unique des collaborateurs des hôtels Adagio en Europe (Employee M
 ### Synchronisation des outils (v1.3.0)
 
 HR EUROPE est la source de vérité : les fiches alimentent les outils Adagio.
-- **Moteur** : `serveur/RHEUROPE/synchro.py`. Chaque création / modification / sortie /
+- **Moteur** : `serveur/RHEUROPE/synchro.py` (générique) ; un module par outil
+  (`connecteur_360.py`, `connecteur_expensya.py`) exposant `NOM`, `configuration()`,
+  `est_configure()`, `client()`, `reference_manager()`, `traiter()` ; outils communs dans
+  `synchro_base.py`. Déclarer un outil = l'ajouter à `synchro.OUTILS`. Chaque création / modification / sortie /
   réactivation (routes + désactivation automatique) appelle `SY.signaler` ; un cycle
   (APScheduler toutes les `RHEUROPE_SYNCHRO_MINUTES`, déf. 5, + contrôle complet à 02:30)
   envoie les fiches « à traiter ». Fiche incomplète ou en erreur de validation = jamais
@@ -93,12 +96,25 @@ HR EUROPE est la source de vérité : les fiches alimentent les outils Adagio.
   prénom, nom, poste et établissement (libellés français), langue selon le pays.
   App Settings : `RHEUROPE_360_CLIENT_ID`, `RHEUROPE_360_CLIENT_SECRET`,
   `RHEUROPE_360_GROUP_ID`, `RHEUROPE_360_BASE_URL` (déf. `https://app.360learning.com`).
-- **Expensya (Medius)** et **annuaire Adagio** : déclarés « non branchés » (documentation API
-  non publique ; méthode annuaire à valider avec l'IT).
+- **Expensya (Medius)** (`connecteur_expensya.py`, API « Expensya Management » du portail
+  https://developer.expensya.com/, accès avec compte) : hôte `https://api-front.expensya.com/Manage`,
+  en-têtes `Ocp-Apim-Subscription-Key` (abonnement au produit « Expensya Management APIs »,
+  500 appels/min) + `Expensya-Token` (jeton administrateur, **valable 180 jours** : à
+  renouveler). Recherche `GET /api/v2/users?mail=`, création `POST /api/v2/user`
+  (UserType Employee = 1, UserRole 0, `ShouldValidateUser` = pas d'invitation), mise à jour
+  `PATCH /api/user/{id}` (champs absents inchangés), sortie / retour
+  `PUT /api/v2/users/state` (Deactivate = 4, Activate = 3). Valideur = `ReviewerMail` =
+  e-mail du manager s'il a déjà un compte Expensya actif. Envoyés : nom, prénom, e-mail,
+  matricule (`PayId`), poste (`JobTitle`), langue, pays, devise. Une réponse avec
+  `ResultCode` ≠ 0 est une erreur. App Settings : `RHEUROPE_EXPENSYA_SUBSCRIPTION_KEY`,
+  `RHEUROPE_EXPENSYA_TOKEN`, `RHEUROPE_EXPENSYA_BASE_URL`.
+- **Annuaire Adagio** : déclaré « non branché ». Annuaire 100 % cloud (pas de synchronisation
+  locale) → création directe par Microsoft Graph, à concevoir avec les choix de l'IT.
 - Données : `synchro_config.json`, `synchro_etat.json` (par fiche et par outil : statut,
   identifiant externe, plan, erreur), `synchro_cycles.json` (50 derniers passages) ; chaque
   envoi réel est tracé dans l'historique (action `synchronisation`).
-- Tests : faux client 360 dans `tests/test_rheurope.py` (`TestSynchro`).
+- Tests : faux clients 360 et Expensya dans `tests/test_rheurope.py` (`TestSynchro`,
+  `TestSynchroExpensya`) ; `SY.cycle(store, clients={code: faux})`.
 
 ### Langue (v1.1.0)
 

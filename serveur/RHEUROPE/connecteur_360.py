@@ -17,6 +17,9 @@ Identifiants (App Settings, jamais dans Git ni dans le front) :
 import os
 import time
 
+from . import referentiels as R
+from .synchro_base import LANGUE_PAR_PAYS, deja_a_jour, empreinte, resultat
+
 BASE_DEFAUT = "https://app.360learning.com"
 VERSION = "v2.0"
 DELAI = 20   # secondes par appel
@@ -28,19 +31,22 @@ class Erreur360(Exception):
         self.statut, self.code = statut, code
 
 
+NOM = "360Learning"
+VARIABLES = ["RHEUROPE_360_CLIENT_ID", "RHEUROPE_360_CLIENT_SECRET", "RHEUROPE_360_GROUP_ID"]
+
+
 def configuration():
     """Ce qui est configuré, SANS jamais renvoyer la valeur d'un secret."""
-    return {
-        "client_id": bool(os.environ.get("RHEUROPE_360_CLIENT_ID")),
-        "client_secret": bool(os.environ.get("RHEUROPE_360_CLIENT_SECRET")),
-        "groupe": bool(os.environ.get("RHEUROPE_360_GROUP_ID")),
-        "base_url": os.environ.get("RHEUROPE_360_BASE_URL") or BASE_DEFAUT,
-    }
+    return {"variables": [{"nom": v, "present": bool(os.environ.get(v))} for v in VARIABLES],
+            "base_url": os.environ.get("RHEUROPE_360_BASE_URL") or BASE_DEFAUT}
 
 
 def est_configure():
-    c = configuration()
-    return c["client_id"] and c["client_secret"] and c["groupe"]
+    return all(os.environ.get(v) for v in VARIABLES)
+
+
+def client():
+    return Client360()
 
 
 class Client360:
@@ -139,3 +145,76 @@ def _code(reponse):
     except Exception:  # noqa: BLE001
         return None
     return e.get("code") if isinstance(e, dict) else e
+
+
+# --------------------------------------------------------------------------- #
+# Synchronisation d'une fiche
+# --------------------------------------------------------------------------- #
+def reference_manager(etat_manager, manager=None):
+    """Lien vers le manager : son identifiant 360Learning (s'il y a déjà un compte)."""
+    return (etat_manager or {}).get("id_externe")
+
+
+def corps(fiche, idx):
+    etab = idx["etablissements"].get(fiche.get("etablissement")) or {}
+    return {
+        "mail": fiche["email"], "firstName": fiche["prenom"], "lastName": fiche["nom"],
+        "job": R.libelle(idx, "postes", fiche.get("poste"), base=True),
+        "organization": etab.get("libelle") or fiche.get("etablissement"),
+        "lang": LANGUE_PAR_PAYS.get(etab.get("pays"), "en"),
+    }
+
+
+def _uid(utilisateur):
+    uid = identifiant(utilisateur)
+    if not uid:
+        raise Erreur360("Réponse 360Learning sans identifiant d'utilisateur.")
+    return uid
+
+
+def traiter(cli, fiche, e, manager_ext, idx, simulation, invitation):
+    """Renvoie (nouvel état, actions). `e` : état actuel de la fiche pour 360Learning."""
+    donnees = corps(fiche, idx)
+    actif = fiche.get("statut") == "actif"
+    emp = empreinte(donnees, actif, manager_ext)
+    if deja_a_jour(e, emp):
+        return {**e, "a_traiter": False}, []
+    uid, actions = e.get("id_externe"), []
+
+    if not actif:
+        if uid and not e.get("supprime"):
+            actions.append({"action": "suppression", "detail": f"DELETE /api/v2/users/{uid}"})
+            if not simulation:
+                cli.supprimer(uid)
+        nouveau = {"supprime": bool(uid)}
+    else:
+        if not uid and not simulation:
+            trouve = cli.chercher_par_mail(donnees["mail"])
+            if trouve:
+                uid = _uid(trouve)
+                actions.append({"action": "liaison", "detail": f"compte existant {uid} (même e-mail)"})
+        if uid and e.get("supprime"):
+            actions.append({"action": "restauration", "detail": "POST /api/v2/users puis PUT …/activate"})
+            if not simulation:
+                cli.creer(donnees, invitation)
+                cli.activer(uid)
+        if not uid:
+            actions.append({"action": "creation", "detail": "POST /api/v2/users", "donnees": donnees})
+            if not simulation:
+                uid = _uid(cli.creer(donnees, invitation))
+        else:
+            actions.append({"action": "mise_a_jour", "detail": f"PATCH /api/v2/users/{uid}", "donnees": donnees})
+            if not simulation:
+                cli.modifier(uid, donnees)
+        ancien_manager = e.get("manager_ext")
+        if manager_ext != ancien_manager:
+            if ancien_manager:
+                actions.append({"action": "manager_retire", "detail": ancien_manager})
+                if not simulation:
+                    cli.retirer_manager(uid, ancien_manager)
+            if manager_ext:
+                actions.append({"action": "manager_ajoute", "detail": manager_ext})
+                if not simulation:
+                    cli.ajouter_manager(uid, manager_ext)
+        nouveau = {"supprime": False, "manager_ext": manager_ext}
+    return resultat(e, actions, simulation, nouveau, uid, emp)
