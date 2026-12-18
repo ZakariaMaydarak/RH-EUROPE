@@ -169,6 +169,13 @@ commit en français. Seul `main` se déploie.
   `-Roles App.RHEUROPE` pour tester comme un utilisateur). Front à chaud : `npm run dev`
   dans `front/` en plus.
 - Vérifier le parcours dans le navigateur avant toute PR.
+- **Proxy d'entreprise (Netskope)** : en local, les appels vers les API externes (Graph,
+  360Learning, Expensya) échouent en `CERTIFICATE_VERIFY_FAILED … self-signed certificate`
+  car Netskope remplace les certificats. Ne JAMAIS désactiver la vérification : pointer
+  `$env:REQUESTS_CA_BUNDLE` vers un fichier PEM = autorités de `certifi` + racine Netskope
+  (`CN=caadmin.netskope.com`) + intermédiaire (`CN=ca.groupepvcp.eu.goskope.com`), exportées
+  du magasin Windows (fichier hors dépôt, ex. `%USERPROFILE%\.certificats\ca-entreprise.pem`).
+  Inutile en production (App Service, pas de proxy).
 
 ## Déployer
 
