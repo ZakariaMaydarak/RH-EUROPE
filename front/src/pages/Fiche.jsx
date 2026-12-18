@@ -3,6 +3,7 @@ import { api, requete } from '../api.js'
 import { Badge, Bandeau, Bouton, Champ, Chargement, EnTetePage, Icone, Modale, Statut } from '../composants.jsx'
 import { useT } from '../i18n.js'
 import { naviguer, nomComplet } from '../outils.js'
+import { CHAMPS_SYNCHRO, StatutSynchro } from './Synchronisations.jsx'
 
 const VIDE = {
   nom: '', prenom: '', matricule: '', sexe: '', email: '', date_naissance: '', date_debut: '', date_fin: '',
@@ -353,6 +354,24 @@ export default function Fiche({ id, moi, refs, admin, notifier }) {
                 <dt>{t('Modifiée le')}</dt><dd>{dateHeure(c.modifie_le)}<span>{c.modifie_par === 'automatisation' ? t('Désactivation automatique') : c.modifie_par}</span></dd>
               </dl>
             </section>
+            {details.synchro?.some((s) => s.branche && s.mode !== 'desactive') && (
+              <section className="carte">
+                <h2 className="carte-titre"><Icone nom="reactiver" />{t('Outils Adagio')}</h2>
+                <ul className="liste-outils">
+                  {details.synchro.filter((s) => s.branche && s.mode !== 'desactive').map((s) => (
+                    <li key={s.code}>
+                      <div className="outil-ligne"><strong>{s.nom}</strong>
+                        {s.statut ? <StatutSynchro statut={s.a_traiter && s.statut !== 'erreur' ? 'a_traiter' : s.statut} /> : <StatutSynchro statut="a_traiter" />}</div>
+                      {s.mode === 'simulation' && <span className="discret">{t('Mode simulation : rien n\'est envoyé.')}</span>}
+                      {s.statut === 'incomplet' && s.manquants?.length > 0 &&
+                        <span className="discret">{t('À compléter : {champs}', { champs: s.manquants.map((c) => t(CHAMPS_SYNCHRO[c] || c)).join(', ') })}</span>}
+                      {s.statut === 'erreur' && <span className="texte-erreur">{s.erreur}</span>}
+                      {s.envoye_le && <span className="discret">{t('Dernier envoi : {date}', { date: dateHeure(s.envoye_le) })}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {details.equipe.length > 0 && (
               <section className="carte">
                 <h2 className="carte-titre"><Icone nom="equipe" />{t('Équipe managée ({n})', { n: details.equipe.length })}</h2>

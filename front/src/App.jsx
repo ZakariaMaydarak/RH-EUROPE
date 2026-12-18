@@ -12,6 +12,7 @@ import Referentiels from './pages/Referentiels.jsx'
 import Utilisateurs from './pages/Utilisateurs.jsx'
 import Historique from './pages/Historique.jsx'
 import Parametres from './pages/Parametres.jsx'
+import Synchronisations from './pages/Synchronisations.jsx'
 
 const NAVIGATION = [
   { section: 'Pilotage' },
@@ -22,6 +23,7 @@ const NAVIGATION = [
   { route: 'qualite', libelle: 'Qualité des données', icone: 'qualite', admin: true },
   { route: 'exports', libelle: 'Exports', icone: 'telecharger', admin: true },
   { route: 'referentiels', libelle: 'Référentiels', icone: 'liste', admin: true },
+  { route: 'synchronisations', libelle: 'Synchronisations', icone: 'reactiver', admin: true },
   { route: 'utilisateurs', libelle: 'Utilisateurs et droits', icone: 'utilisateurs', admin: true },
   { route: 'parametres', libelle: 'Paramètres', icone: 'reglages', admin: true },
 ]
@@ -130,6 +132,7 @@ export default function App() {
   else if (premier === 'exports') page = admin ? <Exports key={langue} {...contexte} /> : interdit
   else if (premier === 'referentiels') page = admin ? <Referentiels {...contexte} /> : interdit
   else if (premier === 'utilisateurs') page = admin ? <Utilisateurs key={langue} {...contexte} /> : interdit
+  else if (premier === 'synchronisations') page = admin ? <Synchronisations key={langue} {...contexte} /> : interdit
   else if (premier === 'parametres') page = admin ? <Parametres key={langue} {...contexte} /> : interdit
   else page = <TableauDeBord key={langue} {...contexte} />
 

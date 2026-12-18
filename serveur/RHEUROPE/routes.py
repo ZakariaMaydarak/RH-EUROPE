@@ -35,6 +35,7 @@ from . import i18n
 from . import indicateurs as I
 from . import referentiels as R
 from . import service as SV
+from . import synchro as SY
 from .i18n import _
 from .store import FICHIER_AUTOMATISATION, Store
 
@@ -45,7 +46,7 @@ APP_METADATA = {
     "description": "Application web de gestion des collaborateurs des hôtels Adagio en Europe",
     "icon": "RH",
     "category": "Outils Adagio",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "required_role": "App.RHEUROPE",
     "role_schema": {
         "label": "Rôles HR EUROPE",
@@ -335,8 +336,9 @@ def api_collaborateur(id_):
     manager = next((x for x in tous if x["id"] == c.get("manager_id")), None)
     equipe = [_resume_manager(x) for x in tous if x.get("manager_id") == id_ and x.get("statut") == "actif"]
     historique = [e for e in reversed(store.historique()) if e.get("collaborateur_id") == id_][:100]
+    synchro = SY.etat_fiche(store, id_)
     return jsonify({"collaborateur": c, "manager": _resume_manager(manager), "equipe": equipe,
-                    "historique": historique})
+                    "historique": historique, "synchro": synchro})
 
 
 @bp.route("/api/collaborateurs/verifier", methods=["POST"])
@@ -353,6 +355,7 @@ def api_creer():
     corps = _corps()
     fiche = SV.creer(store, corps.get("collaborateur"), ident, _perimetre(ident),
                      bool(corps.get("confirmer_doublon")))
+    SY.signaler(store, [fiche["id"]])
     return jsonify({"ok": True, "collaborateur": fiche}), 201
 
 
@@ -362,6 +365,8 @@ def api_modifier(id_):
     corps = _corps()
     fiche, diff = SV.modifier(store, id_, corps.get("collaborateur"), ident, _perimetre(ident),
                               bool(corps.get("confirmer_doublon")))
+    if diff:
+        SY.signaler(store, [id_])
     return jsonify({"ok": True, "collaborateur": fiche, "changements": len(diff)})
 
 
@@ -371,13 +376,16 @@ def api_desactiver(id_):
     corps = _corps()
     fiche, programme = SV.desactiver(store, id_, ident, _perimetre(ident), corps.get("date_fin"),
                                      corps.get("motif_sortie"), corps.get("commentaire") or "")
+    SY.signaler(store, [id_])
     return jsonify({"ok": True, "collaborateur": fiche, "programme": programme})
 
 
 @bp.route("/api/collaborateurs/<id_>/reactiver", methods=["POST"])
 def api_reactiver(id_):
     ident = _exiger(*PROFILS)
-    return jsonify({"ok": True, "collaborateur": SV.reactiver(store, id_, ident, _perimetre(ident), _corps())})
+    fiche = SV.reactiver(store, id_, ident, _perimetre(ident), _corps())
+    SY.signaler(store, [id_])
+    return jsonify({"ok": True, "collaborateur": fiche})
 
 
 
@@ -416,6 +424,7 @@ ACTIONS = {
     "sortie_programmee": "Sortie programmée", "desactivation_auto": "Désactivation automatique",
     "reactivation": "Réactivation", "effacement": "Effacement RGPD", "referentiel": "Référentiel",
     "parametres": "Paramètres", "utilisateur": "Utilisateur", "export": "Export",
+    "synchronisation": "Synchronisation",
 }
 
 
@@ -548,7 +557,45 @@ def api_automatisation():
 def api_automatisation_lancer():
     _exiger("admin")
     desactives = SV.desactivation_automatique(store)
+    SY.signaler(store, [c["id"] for c in desactives])
     return jsonify({"ok": True, "desactives": len(desactives)})
+
+
+# --------------------------------------------------------------------------- #
+# Synchronisation vers les outils (administrateur)
+# --------------------------------------------------------------------------- #
+@bp.route("/api/synchronisations")
+def api_synchronisations():
+    _exiger("admin")
+    return jsonify(SY.tableau(store))
+
+
+@bp.route("/api/synchronisations/<code>", methods=["PUT"])
+def api_synchronisation_config(code):
+    ident = _exiger("admin")
+    return jsonify({"ok": True, "config": SY.enregistrer_config(store, code, _corps(), ident)})
+
+
+@bp.route("/api/synchronisations/lancer", methods=["POST"])
+def api_synchronisation_lancer():
+    _exiger("admin")
+    return jsonify(SY.cycle(store, tout=bool(_corps().get("tout"))))
+
+
+@bp.route("/api/synchronisations/360learning/tester", methods=["POST"])
+def api_synchronisation_tester_360():
+    """Teste uniquement l'authentification (obtention d'un jeton), sans rien écrire."""
+    _exiger("admin")
+    from .connecteur_360 import Client360, Erreur360, est_configure
+    if not est_configure():
+        abort(400, description=_("Identifiants 360Learning absents : RHEUROPE_360_CLIENT_ID, RHEUROPE_360_CLIENT_SECRET et RHEUROPE_360_GROUP_ID."))
+    try:
+        Client360().tester()
+    except Erreur360 as e:
+        return jsonify({"ok": False, "message": str(e)})
+    except Exception as e:  # noqa: BLE001
+        return jsonify({"ok": False, "message": f"{type(e).__name__} : {e}"[:300]})
+    return jsonify({"ok": True})
 
 
 # --------------------------------------------------------------------------- #
@@ -560,11 +607,22 @@ _planificateur = None
 _planif_verrou = threading.Lock()
 
 
+SYNCHRO_MINUTES = max(1, int(os.environ.get("RHEUROPE_SYNCHRO_MINUTES", "5")))
+
+
 def _tache_quotidienne():
     try:
-        SV.desactivation_automatique(store)
+        desactives = SV.desactivation_automatique(store)
+        SY.signaler(store, [c["id"] for c in desactives])
     except Exception as exc:  # noqa: BLE001 — une erreur ne doit pas arrêter le planificateur
         print(f"[RHEUROPE] désactivation automatique en échec : {exc!r}", flush=True)
+
+
+def _tache_synchro(tout=False):
+    try:
+        SY.cycle(store, tout=tout)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[RHEUROPE] synchronisation en échec : {exc!r}", flush=True)
 
 
 def _demarrer_planificateur():
@@ -581,13 +639,21 @@ def _demarrer_planificateur():
         # Rattrapage au démarrage (serveur arrêté pendant la nuit, déploiement…).
         sched.add_job(_tache_quotidienne, "date", run_date=datetime.now(SV.FUSEAU) + timedelta(seconds=45),
                       id="rheurope-rattrapage")
+        # Synchronisation des outils : fiches modifiées toutes les N minutes, contrôle complet la nuit.
+        sched.add_job(_tache_synchro, "interval", minutes=SYNCHRO_MINUTES, id="rheurope-synchro",
+                      replace_existing=True, coalesce=True, max_instances=1)
+        sched.add_job(_tache_synchro, "cron", hour=2, minute=30, kwargs={"tout": True}, id="rheurope-synchro-nuit",
+                      replace_existing=True, coalesce=True, misfire_grace_time=6 * 3600)
         sched.start()
         _planificateur = sched
 
 
 def deploiement_occupe():
-    """Le portail demande s'il peut recharger : rien de long à protéger ici
-    (la désactivation automatique dure quelques millisecondes)."""
+    """Le portail demande s'il peut recharger : refus pendant une synchronisation
+    vers les outils (un envoi interrompu serait refait, mais autant l'éviter)."""
+    if SY.occupe():
+        return _("Synchronisation des outils en cours depuis {heure} : réessayez dans quelques minutes.",
+                 heure=SY.occupe()[11:16])
     return None
 
 

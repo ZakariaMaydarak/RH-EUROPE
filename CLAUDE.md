@@ -72,6 +72,34 @@ Référentiel unique des collaborateurs des hôtels Adagio en Europe (Employee M
   (listes séparées par des virgules), 27 colonnes fixes (`export.COLONNES`), tracés.
 - Tests : `python serveur/RHEUROPE/tests/test_rheurope.py` (portail simulé, aussi en CI).
 
+### Synchronisation des outils (v1.3.0)
+
+HR EUROPE est la source de vérité : les fiches alimentent les outils Adagio.
+- **Moteur** : `serveur/RHEUROPE/synchro.py`. Chaque création / modification / sortie /
+  réactivation (routes + désactivation automatique) appelle `SY.signaler` ; un cycle
+  (APScheduler toutes les `RHEUROPE_SYNCHRO_MINUTES`, déf. 5, + contrôle complet à 02:30)
+  envoie les fiches « à traiter ». Fiche incomplète ou en erreur de validation = jamais
+  envoyée (statut `incomplet`, champs listés). Empreinte des données envoyées : aucun appel
+  si rien n'a changé. Erreur = réessayée au cycle suivant. Un seul cycle à la fois
+  (`deploiement_occupe()` refuse un rechargement pendant un cycle).
+- **Modes par outil** (page Synchronisations, admin) : `desactive`, `simulation` (défaut :
+  plan d'appels affiché, rien n'est envoyé), `pilote` (seuls les matricules listés), `actif`.
+  Changer de mode réexamine toutes les fiches.
+- **360Learning** (`connecteur_360.py`, API v2 publique) : OAuth client credentials,
+  recherche par e-mail (`mail[eq]`) avant création pour relier un compte existant, création
+  (groupe `RHEUROPE_360_GROUP_ID`, rôle learner, invitation optionnelle), PATCH, manager
+  (lien vers l'identifiant 360 du manager, managers traités en premier), sortie = DELETE
+  (suppression réversible), retour = recréation + activation. Données envoyées : e-mail,
+  prénom, nom, poste et établissement (libellés français), langue selon le pays.
+  App Settings : `RHEUROPE_360_CLIENT_ID`, `RHEUROPE_360_CLIENT_SECRET`,
+  `RHEUROPE_360_GROUP_ID`, `RHEUROPE_360_BASE_URL` (déf. `https://app.360learning.com`).
+- **Expensya (Medius)** et **annuaire Adagio** : déclarés « non branchés » (documentation API
+  non publique ; méthode annuaire à valider avec l'IT).
+- Données : `synchro_config.json`, `synchro_etat.json` (par fiche et par outil : statut,
+  identifiant externe, plan, erreur), `synchro_cycles.json` (50 derniers passages) ; chaque
+  envoi réel est tracé dans l'historique (action `synchronisation`).
+- Tests : faux client 360 dans `tests/test_rheurope.py` (`TestSynchro`).
+
 ### Langue (v1.1.0)
 
 - 5 langues : fr (référence), en, de, es, it. Sélecteur dans la barre du haut (toutes les

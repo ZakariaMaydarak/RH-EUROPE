@@ -371,6 +371,126 @@ class TestDroits(Base):
         self.assertTrue(r.get_json()["programme"])
 
 
+class Faux360:
+    """Remplace l'API 360Learning : enregistre les appels, ne contacte rien."""
+    def __init__(self, existants=None, echec=False):
+        self.appels, self.existants, self.echec, self.n = [], dict(existants or {}), echec, 0
+
+    def _noter(self, *a):
+        if self.echec:
+            raise RuntimeError("API indisponible")
+        self.appels.append(a)
+
+    def chercher_par_mail(self, mail):
+        self._noter("chercher", mail)
+        return {"_id": self.existants[mail]} if mail in self.existants else None
+
+    def creer(self, corps, invitation=False):
+        self._noter("creer", corps["mail"], invitation)
+        self.n += 1
+        return {"_id": f"u{self.n:023d}"}
+
+    def modifier(self, uid, corps):
+        self._noter("modifier", uid, corps["job"])
+
+    def supprimer(self, uid):
+        self._noter("supprimer", uid)
+
+    def activer(self, uid):
+        self._noter("activer", uid)
+
+    def ajouter_manager(self, uid, m):
+        self._noter("manager+", uid, m)
+
+    def retirer_manager(self, uid, m):
+        self._noter("manager-", uid, m)
+
+
+class TestSynchro(Base):
+    def setUp(self):
+        super().setUp()
+        from RHEUROPE import synchro as SY
+        self.SY = SY
+        self.chef = SV.creer(self.store, fiche(matricule="EU001", email="chef.durand@accor.com", nom="Durand", prenom="Chef"),
+                             self.admin, None)
+        self.c = SV.creer(self.store, fiche(matricule="EU002", email="lea.petit@accor.com", nom="Petit", prenom="Lea",
+                                            poste="RECEP", manager_id=self.chef["id"]), self.admin, None)
+        self.incomplet = SV.creer(self.store, fiche(matricule="EU003", email="jo.roux@accor.com", nom="Roux", prenom="Jo",
+                                                    poste="RECEP", manager_id=self.chef["id"]), self.admin, None)
+        # Fiche rendue incomplète après coup (comme les fiches reprises de Tellent)
+        tous = SV.collaborateurs(self.store)
+        next(x for x in tous if x["id"] == self.incomplet["id"])["sexe"] = ""
+        self.store.ecrire("collaborateurs.json", tous)
+        SY.signaler(self.store, None)
+
+    def etat(self, cid):
+        return self.SY.etats(self.store)[cid]["360learning"]
+
+    def test_simulation_par_defaut_n_envoie_rien(self):
+        faux = Faux360()
+        r = self.SY.cycle(self.store, client_360=faux)
+        self.assertEqual(faux.appels, [])
+        self.assertEqual(r["outils"]["360learning"]["simules"], 2)
+        self.assertEqual(self.etat(self.c["id"])["plan"][0]["action"], "creation")
+        self.assertEqual(self.etat(self.incomplet["id"])["statut"], "incomplet")
+        self.assertIn("sexe", self.etat(self.incomplet["id"])["manquants"])
+
+    def test_pilote_n_envoie_que_le_matricule_liste(self):
+        self.SY.enregistrer_config(self.store, "360learning", {"mode": "pilote", "pilote": ["eu002"]}, self.admin)
+        faux = Faux360()
+        self.SY.cycle(self.store, client_360=faux)
+        self.assertEqual([a for a in faux.appels if a[0] == "creer"], [("creer", "lea.petit@accor.com", False)])
+        self.assertEqual(self.etat(self.chef["id"])["statut"], "hors_pilote")
+        self.assertEqual(self.etat(self.c["id"])["statut"], "a_jour")
+
+    def test_cycle_de_vie_creation_modification_sortie_retour(self):
+        self.SY.enregistrer_config(self.store, "360learning", {"mode": "actif"}, self.admin)
+        faux = Faux360(existants={"chef.durand@accor.com": "c" * 24})
+        self.SY.cycle(self.store, client_360=faux)
+        uid = self.etat(self.c["id"])["id_externe"]
+        self.assertIn(("manager+", uid, "c" * 24), faux.appels)          # lien vers le manager déjà présent dans 360
+        self.assertEqual(self.etat(self.chef["id"])["id_externe"], "c" * 24)   # compte existant relié, pas recréé
+        # Rien n'a changé : aucun appel
+        faux.appels.clear()
+        self.SY.signaler(self.store, None)
+        self.SY.cycle(self.store, client_360=faux)
+        self.assertEqual(faux.appels, [])
+        # Modification du poste
+        SV.modifier(self.store, self.c["id"], fiche(matricule="EU002", email="lea.petit@accor.com", nom="Petit",
+                                                     prenom="Lea", poste="NIGHT", manager_id=self.chef["id"]), self.admin, None)
+        self.SY.signaler(self.store, [self.c["id"]])
+        self.SY.cycle(self.store, client_360=faux)
+        self.assertEqual(faux.appels, [("modifier", uid, "Veilleur / Veilleuse de nuit")])
+        # Sortie puis retour
+        faux.appels.clear()
+        SV.desactiver(self.store, self.c["id"], self.admin, None, (AUJ - timedelta(days=1)).isoformat(), "DEMISSION")
+        self.SY.signaler(self.store, [self.c["id"]])
+        self.SY.cycle(self.store, client_360=faux)
+        self.assertEqual(faux.appels, [("supprimer", uid)])
+        faux.appels.clear()
+        SV.reactiver(self.store, self.c["id"], self.admin, None, {"type_contrat": "CDI", "date_fin": ""})
+        self.SY.signaler(self.store, [self.c["id"]])
+        self.SY.cycle(self.store, client_360=faux)
+        self.assertEqual([a[0] for a in faux.appels][:2], ["creer", "activer"])
+        self.assertEqual(self.etat(self.c["id"])["id_externe"], uid)
+
+    def test_erreur_reessayee_au_cycle_suivant(self):
+        self.SY.enregistrer_config(self.store, "360learning", {"mode": "actif"}, self.admin)
+        self.SY.cycle(self.store, client_360=Faux360(echec=True))
+        e = self.etat(self.c["id"])
+        self.assertEqual((e["statut"], e["a_traiter"]), ("erreur", True))
+        self.SY.cycle(self.store, client_360=Faux360())
+        self.assertEqual(self.etat(self.c["id"])["statut"], "a_jour")
+
+    def test_api_reservee_admin_et_sans_secret(self):
+        r = self.client.get("/RHEUROPE/api/synchronisations", headers=self.comme("h1111-gm@accor.com"))
+        self.assertEqual(r.status_code, 403)
+        r = self.client.get("/RHEUROPE/api/synchronisations", headers=self.comme("admin@adagio-city.com", "App.Admin"))
+        conf = r.get_json()["outils"][0]["configuration"]
+        self.assertEqual(set(conf), {"client_id", "client_secret", "groupe", "base_url"})
+        self.assertIs(conf["client_secret"], False)          # présence seulement, jamais la valeur
+
+
 if __name__ == "__main__":
     try:
         unittest.main(verbosity=1)

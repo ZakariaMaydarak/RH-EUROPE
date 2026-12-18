@@ -16,7 +16,8 @@ SRC = os.path.join(RACINE, "front", "src")
 CHAINE = r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
 # Libellés d'actions renvoyés par le serveur (routes.ACTIONS) et traduits par le front.
 ACTIONS_SERVEUR = {"Création", "Modification", "Désactivation", "Sortie programmée", "Désactivation automatique",
-                   "Réactivation", "Effacement RGPD", "Référentiel", "Paramètres", "Utilisateur", "Export"}
+                   "Réactivation", "Effacement RGPD", "Référentiel", "Paramètres", "Utilisateur", "Export",
+                   "Synchronisation"}
 
 
 def litteral(s):
@@ -33,10 +34,17 @@ for racine, _, fichiers in os.walk(SRC):
         for m in re.finditer(r"\btn\([^,]+,\s*" + CHAINE + r"\s*,\s*" + CHAINE, texte):
             trouves += [m.group(1), m.group(2)]
         trouves += [m.group(1) for m in re.finditer(r"(?:libelle|titre|section):\s*" + CHAINE, texte)]
-        for bloc in re.finditer(r"const (?:LIBELLES|CHAMPS|TITRES) = \{(.*?)\n\}", texte, re.S):
+        # Tables de libellés traduits par t(variable) :
+        #   valeurs simples        : LIBELLES, CHAMPS, TITRES, *_SYNCHRO = { cle: 'Libellé' }
+        #   [libellé, ton]         : ACTIONS, STATUTS_SYNCHRO = { cle: ['Libellé', 'ton'] }
+        #   [code, libellé, aide]  : MODES = [ ['code', 'Libellé', 'Aide'] ]
+        for bloc in re.finditer(r"const (?:LIBELLES|CHAMPS|TITRES|CHAMPS_SYNCHRO|ACTIONS_SYNCHRO) = \{(.*?)\n\}", texte, re.S):
             trouves += [m.group(1) for m in re.finditer(r":\s*" + CHAINE, bloc.group(1))]
-        for bloc in re.finditer(r"const ACTIONS = \{(.*?)\n\}", texte, re.S):
+        for bloc in re.finditer(r"const (?:ACTIONS|STATUTS_SYNCHRO) = \{(.*?)\n\}", texte, re.S):
             trouves += [m.group(1) for m in re.finditer(r"\[\s*" + CHAINE, bloc.group(1))]
+        for bloc in re.finditer(r"const MODES = \[(.*?)\n\]", texte, re.S):
+            for m in re.finditer(r"\[\s*'[a-z_]+',\s*" + CHAINE + r",\s*" + CHAINE, bloc.group(1)):
+                trouves += [m.group(1), m.group(2)]
         cles |= {litteral(c) for c in trouves if len(c) > 2}
 
 dico = io.open(os.path.join(SRC, "traductions.js"), encoding="utf-8").read()
