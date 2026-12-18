@@ -10,6 +10,7 @@ export const STATUTS_SYNCHRO = {
 export const ACTIONS_SYNCHRO = {
   creation: 'Création', mise_a_jour: 'Mise à jour', suppression: 'Suppression', restauration: 'Restauration',
   liaison: 'Liaison à un compte existant', manager_ajoute: 'Manager ajouté', manager_retire: 'Manager retiré',
+  groupe_ajoute: 'Ajout au groupe', groupe_retire: 'Retrait du groupe',
 }
 export const CHAMPS_SYNCHRO = {
   nom: 'Nom', prenom: 'Prénom', matricule: 'Matricule', sexe: 'Sexe', email: 'Adresse e-mail Accor',
@@ -110,10 +111,12 @@ function Outil({ o, notifier, recharger }) {
               <input id={`pilote-${o.code}`} type="text" className="mono" value={pilote} onChange={(e) => setPilote(e.target.value.toUpperCase())} />
             </Champ>
           )}
-          <label className="case">
-            <input type="checkbox" checked={invitation} onChange={(e) => setInvitation(e.target.checked)} />
-            {t('Envoyer l\'e-mail d\'invitation de {outil} à la création du compte', { outil: o.nom })}
-          </label>
+          {o.invitation_possible && (
+            <label className="case">
+              <input type="checkbox" checked={invitation} onChange={(e) => setInvitation(e.target.checked)} />
+              {t('Envoyer l\'e-mail d\'invitation de {outil} à la création du compte', { outil: o.nom })}
+            </label>
+          )}
           <div className="barre-enregistrer"><span className="espace" />
             <Bouton icone="valide" disabled={!modifie} chargement={enCours === 'enregistrer'} onClick={enregistrer}>{t('Enregistrer')}</Bouton></div>
         </fieldset>

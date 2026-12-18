@@ -561,6 +561,86 @@ class TestSynchroExpensya(Base):
         self.assertTrue(self.etat(self.c["id"])["a_traiter"])
 
 
+class FauxGraph:
+    def __init__(self, existants=None):
+        self.appels, self.existants, self.n = [], dict(existants or {}), 0
+
+    def chercher_par_mail(self, mail):
+        self.appels.append(("chercher", mail))
+        return {"id": self.existants[mail]} if mail in self.existants else None
+
+    def inviter(self, mail, nom):
+        self.n += 1
+        self.appels.append(("inviter", mail, nom))
+        return f"oid-{self.n}"
+
+    def modifier(self, uid, profil):
+        self.appels.append(("modifier", uid, profil.get("accountEnabled"), profil.get("jobTitle"), profil.get("employeeId")))
+
+    def ajouter_au_groupe(self, uid):
+        self.appels.append(("groupe+", uid))
+
+    def retirer_du_groupe(self, uid):
+        self.appels.append(("groupe-", uid))
+
+    def definir_manager(self, uid, m):
+        self.appels.append(("manager", uid, m))
+
+    def retirer_manager(self, uid):
+        self.appels.append(("manager-", uid))
+
+
+class TestSynchroEntra(Base):
+    def setUp(self):
+        super().setUp()
+        from RHEUROPE import synchro as SY
+        self.SY = SY
+        self.chef = SV.creer(self.store, fiche(matricule="EU001", email="chef.durand@accor.com", nom="Durand", prenom="Chef"),
+                             self.admin, None)
+        self.c = SV.creer(self.store, fiche(matricule="EU002", email="lea.petit@accor.com", nom="Petit", prenom="Lea",
+                                            poste="RECEP", manager_id=self.chef["id"]), self.admin, None)
+        for code in ("360learning", "expensya"):
+            SY.enregistrer_config(self.store, code, {"mode": "desactive"}, self.admin)
+        SY.enregistrer_config(self.store, "annuaire", {"mode": "actif"}, self.admin)
+
+    def etat(self, cid):
+        return self.SY.etats(self.store)[cid]["annuaire"]
+
+    def test_invite_sans_mail_profil_groupe_et_manager(self):
+        faux = FauxGraph(existants={"chef.durand@accor.com": "oid-chef"})
+        self.SY.cycle(self.store, clients={"annuaire": faux})
+        self.assertNotIn(("inviter", "chef.durand@accor.com", "Chef DURAND"), faux.appels)   # compte existant relié
+        self.assertIn(("inviter", "lea.petit@accor.com", "Lea PETIT"), faux.appels)
+        uid = self.etat(self.c["id"])["id_externe"]
+        self.assertIn(("modifier", uid, True, "Réceptionniste", "EU002"), faux.appels)
+        self.assertIn(("groupe+", uid), faux.appels)
+        self.assertIn(("manager", uid, "oid-chef"), faux.appels)
+
+    def test_depart_desactive_et_retire_du_groupe_puis_retour(self):
+        faux = FauxGraph()
+        self.SY.cycle(self.store, clients={"annuaire": faux})
+        uid = self.etat(self.c["id"])["id_externe"]
+        faux.appels.clear()
+        SV.desactiver(self.store, self.c["id"], self.admin, None, (AUJ - timedelta(days=1)).isoformat(), "DEMISSION")
+        self.SY.signaler(self.store, [self.c["id"]])
+        self.SY.cycle(self.store, clients={"annuaire": faux})
+        self.assertEqual(faux.appels, [("modifier", uid, False, None, None), ("groupe-", uid)])
+        faux.appels.clear()
+        SV.reactiver(self.store, self.c["id"], self.admin, None, {"type_contrat": "CDI", "date_fin": ""})
+        self.SY.signaler(self.store, [self.c["id"]])
+        self.SY.cycle(self.store, clients={"annuaire": faux})
+        self.assertEqual([a[0] for a in faux.appels], ["modifier", "groupe+"])
+        self.assertIs(faux.appels[0][2], True)
+
+    def test_profil_envoye(self):
+        from RHEUROPE import connecteur_entra as CE
+        from RHEUROPE import referentiels as R
+        p = CE.profil(SV.collaborateurs(self.store)[1], R.index(SV.refs(self.store)))
+        self.assertEqual((p["companyName"], p["usageLocation"], p["officeLocation"], p["department"]),
+                         ("Adagio", "FR", "Adagio Paris Test", "Réception"))
+        self.assertNotIn("birthday", p)     # minimisation : ni date de naissance, ni sexe, ni contrat
+
+
 if __name__ == "__main__":
     try:
         unittest.main(verbosity=1)

@@ -16,8 +16,8 @@ Garde-fous (par outil, page Synchronisations)
   - pilote     : seuls les matricules listés sont envoyés (test sur un utilisateur) ;
   - actif      : toutes les fiches complètes sont envoyées.
 
-Outils : 360Learning (connecteur_360.py), Expensya / Medius (connecteur_expensya.py).
-L'annuaire Adagio est déclaré mais pas encore branché (choix à faire avec l'IT).
+Outils : 360Learning (connecteur_360.py), Expensya / Medius (connecteur_expensya.py),
+annuaire Adagio — Entra ID, comptes invités B2B (connecteur_entra.py).
 Chaque connecteur expose : NOM, configuration(), est_configure(), client(),
 reference_manager(etat_manager, manager), traiter(client, fiche, etat, ref_manager, idx,
 simulation, invitation) → (nouvel état, actions).
@@ -41,8 +41,7 @@ MODES = ("desactive", "simulation", "pilote", "actif")
 OUTILS = {
     "360learning": {"nom": "360Learning", "module": "connecteur_360"},
     "expensya": {"nom": "Expensya (Medius)", "module": "connecteur_expensya"},
-    "annuaire": {"nom": "Annuaire Adagio (Entra ID)",
-                 "raison": "Méthode à valider avec l'IT (annuaire cloud ou AD synchronisé)."},
+    "annuaire": {"nom": "Annuaire Adagio (Entra ID)", "module": "connecteur_entra"},
 }
 for _meta in OUTILS.values():
     _meta["branche"] = "module" in _meta
@@ -254,6 +253,7 @@ def tableau(store):
         lignes.sort(key=lambda l: (ordre.get(l["statut"], 9), l["nom"] or ""))
         outils.append({"code": code, "nom": meta["nom"], "branche": meta["branche"], "raison": _(meta["raison"]) if meta.get("raison") else None,
                        **conf[code], "statuts": statuts, "lignes": lignes[:300],
-                       "configuration": connecteur(code).configuration() if meta["branche"] else None})
+                       "configuration": connecteur(code).configuration() if meta["branche"] else None,
+                       "invitation_possible": getattr(connecteur(code), "INVITATION_POSSIBLE", True) if meta["branche"] else False})
     return {"outils": outils, "cycles": store.lire(FICHIER_CYCLES, [])[:10], "en_cours": occupe(),
             "intervalle_minutes": int(os.environ.get("RHEUROPE_SYNCHRO_MINUTES", "5"))}

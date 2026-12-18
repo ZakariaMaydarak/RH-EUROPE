@@ -376,4 +376,6 @@ export default {
   'Outils Adagio': ['Adagio tools', 'Adagio-Tools', 'Herramientas Adagio', 'Strumenti Adagio'],
   "Mode simulation : rien n'est envoyé.": ['Simulation mode: nothing is sent.', 'Simulationsmodus: es wird nichts gesendet.', 'Modo simulación: no se envía nada.', 'Modalità simulazione: non viene inviato nulla.'],
   'Dernier envoi : {date}': ['Last sent: {date}', 'Zuletzt gesendet: {date}', 'Último envío: {date}', 'Ultimo invio: {date}'],
+  'Ajout au groupe': ['Added to the group', 'Zur Gruppe hinzugefügt', 'Añadido al grupo', 'Aggiunto al gruppo'],
+  'Retrait du groupe': ['Removed from the group', 'Aus der Gruppe entfernt', 'Retirado del grupo', 'Rimosso dal gruppo'],
 }

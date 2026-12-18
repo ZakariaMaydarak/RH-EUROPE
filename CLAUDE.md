@@ -108,13 +108,24 @@ HR EUROPE est la source de vérité : les fiches alimentent les outils Adagio.
   matricule (`PayId`), poste (`JobTitle`), langue, pays, devise. Une réponse avec
   `ResultCode` ≠ 0 est une erreur. App Settings : `RHEUROPE_EXPENSYA_SUBSCRIPTION_KEY`,
   `RHEUROPE_EXPENSYA_TOKEN`, `RHEUROPE_EXPENSYA_BASE_URL`.
-- **Annuaire Adagio** : déclaré « non branché ». Annuaire 100 % cloud (pas de synchronisation
-  locale) → création directe par Microsoft Graph, à concevoir avec les choix de l'IT.
+- **Annuaire Adagio** (`connecteur_entra.py`, Microsoft Graph v1.0, tenant 100 % cloud).
+  Choix Adagio (18/12/2026) : tous les actifs ; compte **invité B2B** identifié par l'adresse
+  `@accor.com` (accor.com n'est pas un domaine du tenant) ; **aucun e-mail d'invitation**
+  (`sendInvitationMessage=false`) ; ajout à un **groupe commun** ; au départ compte
+  **désactivé** (`accountEnabled=false`) **et retiré du groupe**, réactivé et remis au retour.
+  Profil tenu à jour : nom affiché, prénom, nom, poste, service, établissement
+  (`officeLocation`), matricule (`employeeId`, si ≤ 16 caractères), société « Adagio », pays,
+  `usageLocation`, manager (`manager/$ref`, s'il a un compte). Recherche d'un compte existant
+  par `mail eq` avant invitation. Inscription d'application dédiée, autorisations Graph de
+  type Application : `User.Invite.All`, `User.ReadWrite.All`, `GroupMember.ReadWrite.All`
+  (consentement administrateur). App Settings : `RHEUROPE_ENTRA_TENANT_ID`,
+  `RHEUROPE_ENTRA_CLIENT_ID`, `RHEUROPE_ENTRA_CLIENT_SECRET` (**date d'expiration à suivre**),
+  `RHEUROPE_ENTRA_GROUP_ID`. Test de connexion = lecture du groupe.
 - Données : `synchro_config.json`, `synchro_etat.json` (par fiche et par outil : statut,
   identifiant externe, plan, erreur), `synchro_cycles.json` (50 derniers passages) ; chaque
   envoi réel est tracé dans l'historique (action `synchronisation`).
-- Tests : faux clients 360 et Expensya dans `tests/test_rheurope.py` (`TestSynchro`,
-  `TestSynchroExpensya`) ; `SY.cycle(store, clients={code: faux})`.
+- Tests : faux clients 360, Expensya et Graph dans `tests/test_rheurope.py` (`TestSynchro`,
+  `TestSynchroExpensya`, `TestSynchroEntra`) ; `SY.cycle(store, clients={code: faux})`.
 
 ### Langue (v1.1.0)
 
